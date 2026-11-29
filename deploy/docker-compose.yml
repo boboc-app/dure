@@ -1,0 +1,18 @@
+# 개발용 인프라. 지금은 MQTT 브로커만 있다.
+#   docker compose up -d
+# 처음 한 번 계정을 만든다: deploy/README.md 참고
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/acl:/mosquitto/config/acl:ro
+      - ./mosquitto/passwd:/mosquitto/config/passwd:ro
+      - mosquitto-data:/mosquitto/data
+
+volumes:
+  mosquitto-data:

@@ -1,0 +1,12 @@
+{
+  "name": "dure-common",
+  "version": "0.1.0",
+  "description": "Dure 로봇 노드 펌웨어 공통: 노드 UDP 패킷 코덱, CRC-32, Feetech STS 서보 버스 드라이버",
+  "keywords": "dure, robot, feetech, sts3215",
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "dependencies": [
+    { "name": "Nanopb", "owner": "nanopb", "version": "^0.4.9" }
+  ]
+}

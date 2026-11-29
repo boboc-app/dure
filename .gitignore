@@ -1,0 +1,33 @@
+# OS / 편집기
+.DS_Store
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+tools/dure_tools/_gen/*
+!tools/dure_tools/_gen/__init__.py
+
+# PlatformIO / 펌웨어
+.pio/
+robots/*/firmware/include/secrets.h
+
+# Gradle / Kotlin
+.gradle/
+.kotlin/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# colcon (저장소 루트에서 빌드할 때)
+/install/
+/log/
+
+# 배포
+deploy/mosquitto/passwd

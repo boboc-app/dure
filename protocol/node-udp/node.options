@@ -1,0 +1,6 @@
+dure.node.v1.MoveTo.targets          max_count:8
+dure.node.v1.StreamSetpoint.targets  max_count:8
+dure.node.v1.State.positions         max_count:8
+dure.node.v1.State.loads             max_count:8
+dure.node.v1.State.temps_c           max_count:8
+dure.node.v1.State.servo_errors      max_count:8
