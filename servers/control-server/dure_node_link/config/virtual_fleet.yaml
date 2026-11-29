@@ -1,8 +1,0 @@
-# 가상 로봇 3대 (python -m dure_tools.virtual_robot --count 3)에 붙는 설정
-node_link:
-  ros__parameters:
-    robot_ids: [1, 2, 3]
-    hosts: ["127.0.0.1", "127.0.0.1", "127.0.0.1"]
-    ports: [47100, 47101, 47102]
-    heartbeat_period_ms: 100
-    link_timeout_ms: 500

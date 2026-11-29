@@ -2,61 +2,59 @@
 
 저가형 로봇팔을 직접 만들고, 여러 대의 로봇을 하나의 관제 시스템에서 제어하는 프레임워크.
 이후 다른 종류의 로봇(이동 로봇 등)과 ML 정책·LLM을 인터페이스로 붙일 수 있는 구조를 지향한다.
+개인 토이 프로젝트이며, C++·ROS 2·Python과 Kotlin/Spring을 함께 쓴다.
+
+## 단계
+
+1. 로봇팔 1대 제작 (SO-101 기반, 시리얼 버스 서보)
+2. 로봇팔 2대 이상 + 관제·제어 서버
+3. 안정성 고도화
+
+이후: 원격조작·데이터 수집, ML 정책 연동, 프레임워크 배포(템플릿)
+
+## 아키텍처 (3계층)
 
 ```
 브라우저 ──HTTP/WS──▶ 관제 서버 ──MQTT──▶ 제어 서버 ──UDP──▶ 로봇 노드 ×N
                      (Spring Kotlin)      (ROS 2 C++)        (ESP32-S3)
 ```
 
-자세한 구조와 설계 원칙: [docs/architecture.md](docs/architecture.md) · 진행 상황: [docs/roadmap.md](docs/roadmap.md)
+| 계층 | 스택 | 하는 일 |
+|---|---|---|
+| 관제 서버 | Spring Kotlin WebFlux | 웹 대시보드, 사용자 요청(HTTP), 작업 지시, 상태·이력 저장 |
+| 제어 서버 | ROS 2, C++ (ML 정책은 Python) | 여러 로봇의 실제 동작 조율, 궤적, 원격조작, 데이터 기록 |
+| 로봇 노드 | ESP32-S3 N16R8, C++ (PlatformIO + Arduino) | 로봇 1대의 관절 명령 실행, 상태 수집, 안전 정지 |
 
-## 구성
+서보 어댑터 보드는 코드가 없는 전원·신호 변환 장치다.
 
-| 경로 | 내용 | 스택 | 상태 |
-|---|---|---|---|
-| [`protocol/`](protocol/) | 계층 간 메시지 정의 (단일 출처) | Protobuf | node-udp 초안 |
-| [`servers/dashboard-server/`](servers/dashboard-server/) | 관제 서버 | Spring Boot 4, Kotlin, WebFlux | 스켈레톤 |
-| [`servers/control-server/`](servers/control-server/) | 제어 서버 | ROS 2 Jazzy, C++ | 노드 링크 |
-| [`robots/arm/`](robots/arm/) | SO-101 기반 로봇팔 (펌웨어·설정) | ESP32-S3, PlatformIO, Arduino | 스켈레톤 |
-| [`robots/common/`](robots/common/) | 펌웨어 공통 (패킷 코덱, 서보 드라이버) | C++ | 스켈레톤 |
-| [`tools/`](tools/) | 가상 로봇, 디버그 CLI, 코덱 | Python | 동작 |
-| [`deploy/`](deploy/) | Mosquitto | Docker Compose | 초안 |
-| [`hardware/`](hardware/) | 부품, 배선 | | 초안 |
+### 통신
 
-## 빠르게 돌려 보기 (실물 없이)
+| 구간 | 방식 | 정의 |
+|---|---|---|
+| 브라우저 ↔ 관제 | HTTP / WebSocket (JSON) | 관제 서버 |
+| 관제 ↔ 제어 | MQTT (Mosquitto 1대, 토픽 접두어 + ACL로 구역 분리), Protobuf | [`protocol/fleet-mqtt`](protocol/fleet-mqtt/) (미설계) |
+| 제어 ↔ 로봇 | UDP 바이너리 패킷 (Protobuf) | [`protocol/node-udp`](protocol/node-udp/) (초안) |
 
-가상 로봇 3대를 띄우고 CLI로 움직인다.
+## 설계 원칙
 
-```bash
-cd tools
-python -m venv .venv && source .venv/bin/activate
-make install proto
+- 안전은 노드가 집행한다: 명령·하트비트가 끊기면 ESP32가 스스로 정지. 비상정지는 어디서 걸든 최종 실행은 노드.
+- 빠른 경로와 느린 경로를 분리한다: 실시간 관절 명령은 UDP, 관제 메시지는 MQTT.
+- 모든 계층 간 메시지에 버전을 둔다. Protobuf 필드 번호는 재사용하지 않는다.
+- 로봇 종류별 코드는 `robots/{종류}` 안에 모은다. 서버는 로봇 종류를 몰라도 동작해야 한다.
+- 이른 추상화를 피한다: 로봇팔 한 종류로 끝까지 만든 뒤, 두 번째 종류를 붙일 때 공통점을 뽑는다.
+- 실물 로봇이 1대일 때도 가상 로봇(같은 UDP 프로토콜을 쓰는 에뮬레이터)으로 다중 로봇을 테스트한다.
+
+## 저장소 구조
+
+지금은 `protocol/`만 있다. 나머지는 해당 작업을 시작할 때 만든다.
+
 ```
-
-```bash
-dure-virtual-robot --count 3
+protocol/   계층 간 메시지 정의의 단일 출처 (node-udp, fleet-mqtt)
+servers/    dashboard-server, control-server (로봇 종류와 무관한 코드만)
+robots/     common(펌웨어 공통, 서보 드라이버), arm, (이후 car 등)
+tools/      Python 스크립트 (테스트, 캘리브레이션, 가상 로봇, 디버그 구독기)
+hardware/, deploy/, docs/
 ```
-
-다른 터미널에서
-
-```bash
-dure-node torque-on
-dure-node move 0.5 -0.3 0.2 0 0 0.8 --duration-ms 1000
-dure-node estop
-dure-node --port 47101 --robot-id 2 state --seconds 2
-```
-
-ROS 2 제어 서버로 붙이려면 [servers/control-server](servers/control-server/README.md#실행) 참고.
-
-## 테스트
-
-| 대상 | 명령 |
-|---|---|
-| tools | `make -C tools test` |
-| 펌웨어 (하드웨어 없이) | `cd robots/arm/firmware && pio test -e native` |
-| 펌웨어 빌드 | `cd robots/arm/firmware && pio run -e esp32s3` (`include/secrets.h` 필요) |
-| 제어 서버 | `colcon build --base-paths servers/control-server && colcon test --base-paths servers/control-server` |
-| 관제 서버 | `cd servers/dashboard-server && ./gradlew build` |
 
 ## 라이선스
 
