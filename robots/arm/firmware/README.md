@@ -24,6 +24,19 @@ pio device monitor       # 시리얼 출력 (115200)
 - 처음에는 `upload`와 `uploadfs`를 둘 다 해야 한다. 설정 파일이 없으면 부팅은 하지만 제어 채널이 열리지 않고, 시리얼에 이유를 출력한다.
 - 시리얼은 보드의 UART 쪽 USB 포트(보통 "COM" 또는 "UART" 표기)로 나온다. 네이티브 USB 포트에 꽂으면 출력이 보이지 않는다.
 
+## 동작 확인
+
+WiFi에 붙으면 시리얼에 `[wifi] 연결됨 IP=...`가 나온다. 같은 네트워크의 PC에서 [테스트 패킷 송신기](../../../tools/)로 보내 본다 (저장소 루트에서).
+
+```bash
+python tools/send_node_packet.py 192.168.0.42 heartbeat
+```
+
+시리얼에 `[control] ... seq=1 Heartbeat`와 결과별 누적 수가 찍히면 된다.
+
+- 패킷 줄 없이 누적 수만 늘면, 늘어난 카운터가 버린 이유다. 예를 들어 송신기의 `--robot-id`가 설정 파일의 `node.robot_id`와 다르면 `wrong_robot`이 는다.
+- 아무것도 안 찍히면 IP, 그리고 송신기의 `--port`가 설정 파일의 `control.port`와 같은지 본다.
+
 ## 구조
 
 | 파일 | 하는 일 |
