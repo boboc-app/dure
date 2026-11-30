@@ -1,0 +1,25 @@
+# OS / 편집기
+.DS_Store
+.idea/
+*.iml
+.vscode/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+
+# PlatformIO
+.pio/
+secrets.h
+
+# Gradle / Kotlin
+.gradle/
+.kotlin/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# colcon
+/install/
+/log/

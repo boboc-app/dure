@@ -1,0 +1,99 @@
+syntax = "proto3";
+package dure.node.v1;
+
+// UDP 패킷 1개 = [Envelope 인코딩 바이트][CRC-32, 4바이트 little-endian]
+message Envelope {
+  uint32 version      = 1;  // 프로토콜 버전, 현재 1
+  uint32 robot_id     = 2;
+  uint32 seq          = 3;  // 송신 측에서 1씩 증가
+  uint64 timestamp_us = 4;  // 송신 측 시각 (노드는 부팅 후 경과 시간)
+
+  oneof body {
+    // 제어 서버 → 노드
+    MoveTo         move_to         = 10;
+    StreamSetpoint stream_setpoint = 11;
+    Heartbeat      heartbeat       = 12;
+    Command        command         = 13;
+    EStop          estop           = 14;
+    // 노드 → 제어 서버
+    State          state           = 20;
+    Ack            ack             = 21;
+  }
+}
+
+// ---------- 제어 서버 → 노드 ----------
+
+// 지점 간 이동. Reliable: Ack가 올 때까지 재전송, cmd_id로 중복 제거
+message MoveTo {
+  uint32 cmd_id          = 1;  // 1부터 시작 (0 = 없음). Command와 번호 공간 공유
+  repeated float targets = 2;  // 관절별 절대 목표 위치 [rad]
+  uint32 duration_ms     = 3;  // 전 관절이 이 시간에 맞춰 함께 도착
+}
+
+// 연속 목표값. Stream: Ack 없음, 오래된 seq는 버림. 하트비트 겸용
+message StreamSetpoint {
+  repeated float targets = 1;  // 관절별 절대 목표 위치 [rad]
+  uint32 duration_ms     = 2;  // 보간 시간 (전송 주기의 약 1.5배)
+}
+
+// Stream. MoveTo 이동 중처럼 다른 명령이 오가지 않을 때 주기적으로 전송
+message Heartbeat {}
+
+// 상태를 바꾸는 명령. Reliable
+message Command {
+  uint32      cmd_id = 1;
+  CommandKind kind   = 2;
+}
+
+enum CommandKind {
+  COMMAND_KIND_UNSPECIFIED   = 0;
+  COMMAND_KIND_TORQUE_ON     = 1;
+  COMMAND_KIND_TORQUE_OFF    = 2;
+  COMMAND_KIND_ESTOP_RELEASE = 3;
+}
+
+// Ack를 기다리지 않고 여러 번 연달아 전송. 노드는 한 번만 받아도 정지 상태로 고정
+message EStop {}
+
+// ---------- 노드 → 제어 서버 ----------
+
+// 주기적 상태 보고. Stream
+message State {
+  repeated float  positions    = 1;  // 실제 위치 [rad]
+  repeated float  loads        = 2;  // 부하 비율 (-1.0 ~ 1.0)
+  repeated uint32 temps_c      = 3;  // 온도 [°C]
+  repeated uint32 servo_errors = 4;  // 서보별 에러 비트
+  SafetyState     safety_state = 5;
+  uint32          cmd_id       = 6;  // 추적 중인 MoveTo (0 = 없음)
+  CmdStatus       cmd_status   = 7;
+}
+
+enum SafetyState {
+  SAFETY_STATE_UNSPECIFIED = 0;
+  SAFETY_STATE_IDLE        = 1;  // 부팅 후 첫 명령 대기 (움직이지 않음)
+  SAFETY_STATE_ACTIVE      = 2;  // 정상 동작
+  SAFETY_STATE_TIMEOUT     = 3;  // 명령·하트비트 끊김 → 현재 위치 유지
+  SAFETY_STATE_ESTOP       = 4;  // 비상정지 고정. ESTOP_RELEASE로만 해제
+  SAFETY_STATE_FAULT       = 5;  // 서보 과부하·과열 등으로 정지
+}
+
+enum CmdStatus {
+  CMD_STATUS_UNSPECIFIED = 0;  // 추적 중인 명령 없음
+  CMD_STATUS_RUNNING     = 1;
+  CMD_STATUS_DONE        = 2;
+  CMD_STATUS_FAILED      = 3;
+  CMD_STATUS_PREEMPTED   = 4;  // 다른 명령이 대체함
+}
+
+// Reliable 명령의 처리 결과 (수신 확인이 아니라 적용 결과)
+message Ack {
+  uint32    cmd_id = 1;
+  AckResult result = 2;
+}
+
+enum AckResult {
+  ACK_RESULT_UNSPECIFIED = 0;
+  ACK_RESULT_OK          = 1;
+  ACK_RESULT_REJECTED    = 2;  // 현재 상태에서 불가 (예: ESTOP 중 MoveTo)
+  ACK_RESULT_INVALID     = 3;  // 관절 수·값 범위 오류
+}
