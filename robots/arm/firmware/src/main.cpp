@@ -7,6 +7,12 @@
 #include "node_udp.h"
 #include "wifi_link.h"
 
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#error "src/secrets.h가 없다. src/secrets.example.h를 복사해 WiFi 정보를 채운다"
+#endif
+
 namespace {
 
 constexpr uint32_t kStatsIntervalMs = 5000;
@@ -72,7 +78,7 @@ void setup() {
   Serial.begin(115200);
   Serial.printf("\n[node] robot_id=%lu UDP 포트=%u\n", config::kRobotId, config::kUdpPort);
 
-  wifi.begin();
+  wifi.begin(secrets::kWifiSsid, secrets::kWifiPassword);
   if (!udp.begin(config::kUdpPort, config::kRobotId)) {
     Serial.println("[udp] 소켓을 열지 못했다");
   }

@@ -2,12 +2,13 @@
 
 #include <stdint.h>
 
-// WiFi 스테이션 접속과 유지. 로봇 종류와 무관하다.
+// WiFi 스테이션 접속과 유지.
 // 아두이노 전역 WiFi를 감싸므로 인스턴스는 하나만 만든다.
 class WifiLink {
  public:
-  // secrets.h의 AP로 접속을 시작한다. 연결을 기다리지 않는다
-  void begin();
+  // AP로 접속을 시작한다. 연결을 기다리지 않는다.
+  // 문자열은 복사하지 않으므로 프로그램이 끝날 때까지 살아 있어야 한다 (문자열 상수 등)
+  void begin(const char* ssid, const char* password);
 
   // loop()마다 호출한다. 연결 상태 변화를 기록하고, 오래 끊겨 있으면 재접속을 시도한다
   void update();
