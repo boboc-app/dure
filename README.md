@@ -57,7 +57,8 @@ servers/                  로봇 종류와 무관한 코드만
   control-server/         제어 서버
 robots/                   로봇 종류별 펌웨어·ROS 패키지·설정
   common/                 펌웨어 공통, 서보 드라이버
-    firmware/network/     WiFi 접속, 노드 UDP 수신
+    firmware/config/      설정 파일 (보드의 LittleFS에 올린 INI)
+    firmware/network/     WiFi 접속, 제어 채널 (노드 UDP)
   arm/                    로봇팔 (이후 car 등)
     firmware/             노드 펌웨어 (PlatformIO)
 tools/                    Python 스크립트 (테스트, 캘리브레이션, 가상 로봇, 디버그 구독기)

@@ -1,12 +1,13 @@
 # network
 
-로봇 노드 펌웨어의 네트워크 코드. WiFi에 접속하고 [노드 UDP 프로토콜](../../../../protocol/node-udp/) 패킷을 받아 해석한다. 로봇 종류와 무관한 PlatformIO 라이브러리다.
+로봇 노드 펌웨어의 네트워크 코드. WiFi에 접속하고, 제어 채널로 [노드 UDP 프로토콜](../../../../protocol/node-udp/) 패킷을 받아 해석한다. 로봇 종류와 무관한 PlatformIO 라이브러리다. 설정은 [`config`](../config/) 라이브러리로 읽는다.
 
 ## 쓰는 법
 
 로봇 펌웨어 프로젝트의 `platformio.ini`에 넣는다. 경로는 `robots/{종류}/firmware/` 기준이다.
 
 ```ini
+board_build.filesystem = littlefs
 lib_extra_dirs = ../../common/firmware
 lib_deps = nanopb/Nanopb@0.4.93
 custom_nanopb_protos =
@@ -15,28 +16,38 @@ custom_nanopb_protos =
 
 `node.pb.h`는 이 라이브러리가 아니라 프로젝트 쪽에서 nanopb로 생성한다. 그래서 `custom_nanopb_protos`가 없으면 빌드가 실패한다.
 
+`main`은 쓰는 채널만 init한다. WiFi는 처음 쓰는 채널이 시작시키고, 이후 연결 유지는 WiFi 이벤트와 타이머가 맡는다.
+
 ```cpp
-WifiLink wifi;
-NodeUdp udp(wifi);  // UDP는 WiFi 위에서 동작한다
+DeviceConfig config("/config.ini");
+WifiLink wifi(config);
+ControlChannel control(wifi, config);
 
 void setup() {
-  wifi.begin(ssid, password);
-  udp.begin(port, robotId);
+  control.begin();  // 설정 읽기 → WiFi 시작(처음 한 번) → 소켓 열기. 연결은 기다리지 않는다
 }
 
 void loop() {
-  wifi.update();
   RxPacket packet;
-  while (udp.receive(packet)) { /* 처리 */ }
+  while (control.receive(packet)) { /* 처리 */ }
 }
 ```
+
+## 설정 (`config.ini`)
+
+| 키 | 쓰는 곳 | 값 |
+|---|---|---|
+| `wifi.ssid` | `WifiLink` | 1~32바이트 |
+| `wifi.password` | `WifiLink` | 64바이트 이하. 없으면 비밀번호 없는 AP |
+| `node.robot_id` | `ControlChannel` | 1 이상. 0은 proto3에서 "값 없음"과 구분되지 않아 쓰지 않는다 |
+| `control.port` | `ControlChannel` | 1~65535 |
 
 ## 구성
 
 | 파일 | 하는 일 |
 |---|---|
-| `wifi_link` | `WifiLink`: STA 접속, 모뎀 절전 끄기, 끊김 기록과 재접속 (끊긴 채 10초가 지나면 직접 재시도) |
-| `node_udp` | `NodeUdp`: `WifiLink` 위에서 UDP 소켓을 열고, 받은 데이터그램 중 유효한 패킷만 넘긴다 |
+| `wifi_link` | `WifiLink`: STA 접속, 모뎀 절전 끄기, 연결 상태 추적. 끊긴 채 10초 동안 진전이 없으면 직접 재접속 |
+| `control_channel` | `ControlChannel`: UDP 소켓을 열고, 받은 데이터그램 중 유효한 패킷만 넘긴다 |
 | `node_packet` | 데이터그램 해석. 아두이노에 의존하지 않는다 |
 
 ## 수신 처리 순서
@@ -47,7 +58,7 @@ void loop() {
 4. `version` = 1, `robot_id` = 이 노드
 5. 제어 서버 → 노드 방향의 메시지인지 (State, Ack, body 없음은 버림)
 
-하나라도 어긋나면 버리고 사유별로 센다 (`NodeUdp::count`).
+하나라도 어긋나면 버리고 사유별로 센다 (`ControlChannel::count`).
 
 ## 아직 하지 않은 것
 

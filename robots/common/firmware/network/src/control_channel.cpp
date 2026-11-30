@@ -1,38 +1,55 @@
-#include "node_udp.h"
+#include "control_channel.h"
 
 #include <lwip/sockets.h>
 #include <unistd.h>
 
 // 아두이노 WiFiUDP는 패킷마다 힙을 할당하므로 lwIP 소켓을 직접 쓰고 정적 버퍼로 받는다
 
-NodeUdp::~NodeUdp() { closeSocket(); }
+ControlChannel::~ControlChannel() { closeSocket(); }
 
-void NodeUdp::closeSocket() {
+void ControlChannel::closeSocket() {
   if (fd_ < 0) return;
   close(fd_);
   fd_ = -1;
 }
 
-bool NodeUdp::begin(uint16_t port, uint32_t robotId) {
+bool ControlChannel::begin() {
   closeSocket();
-  if (!wifi_.started()) return false;  // 네트워크 스택이 초기화되기 전에는 소켓을 열 수 없다
+  if (!wifi_.ensureStarted()) return false;
+
+  uint32_t robotId = 0;
+  uint32_t port = 0;
+  // 0은 proto3에서 "값 없음"과 구분되지 않아, robot_id를 빠뜨린 패킷을 받아들이게 되므로 쓰지 않는다
+  if (!config_.getUint("node", "robot_id", robotId) || robotId == 0) {
+    Serial.println("[control] 설정 node.robot_id: 1 이상의 정수가 필요하다");
+    return false;
+  }
+  if (!config_.getUint("control", "port", port) || port == 0 || port > 65535) {
+    Serial.println("[control] 설정 control.port: 1~65535 정수가 필요하다");
+    return false;
+  }
   robotId_ = robotId;
 
   fd_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  if (fd_ < 0) return false;
-
+  if (fd_ < 0) {
+    Serial.println("[control] 소켓을 만들지 못했다");
+    return false;
+  }
   sockaddr_in addr = {};
   addr.sin_family = AF_INET;
-  addr.sin_port = htons(port);
+  addr.sin_port = htons(uint16_t(port));
   addr.sin_addr.s_addr = htonl(INADDR_ANY);
   if (bind(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+    Serial.printf("[control] UDP %lu번 포트에 묶지 못했다\n", port);
     closeSocket();
     return false;
   }
+
+  Serial.printf("[control] robot_id=%lu, UDP %lu번 포트에서 수신\n", robotId_, port);
   return true;
 }
 
-bool NodeUdp::receive(RxPacket& out) {
+bool ControlChannel::receive(RxPacket& out) {
   // WiFi 연결 상태로 막지 않는다. 끊겨 있으면 어차피 들어오는 것이 없고,
   // 막아 두면 끊기기 직전에 쌓인 패킷이 재접속 뒤에야 늦게 처리된다
   if (fd_ < 0) return false;

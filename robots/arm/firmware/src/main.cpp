@@ -1,24 +1,20 @@
 // 로봇팔 노드 펌웨어.
-// 지금은 WiFi 접속과 노드 UDP 수신까지만 한다. 받은 패킷은 시리얼로 출력한다.
+// 지금은 제어 채널 수신까지만 한다. 받은 패킷은 시리얼로 출력한다.
 
 #include <Arduino.h>
 
-#include "config.h"
-#include "node_udp.h"
+#include "control_channel.h"
+#include "device_config.h"
 #include "wifi_link.h"
-
-#if __has_include("secrets.h")
-#include "secrets.h"
-#else
-#error "src/secrets.h가 없다. src/secrets.example.h를 복사해 WiFi 정보를 채운다"
-#endif
 
 namespace {
 
 constexpr uint32_t kStatsIntervalMs = 5000;
 
-WifiLink wifi;
-NodeUdp udp(wifi);  // UDP는 WiFi 위에서 동작한다
+// 설정은 처음 필요할 때 읽고, WiFi는 처음 쓰는 채널이 시작시킨다
+DeviceConfig config("/config.ini");
+WifiLink wifi(config);
+ControlChannel control(wifi, config);
 RxPacket packet;
 
 void printTargets(const float* targets, pb_size_t count) {
@@ -29,7 +25,7 @@ void printTargets(const float* targets, pb_size_t count) {
 
 void printPacket(const RxPacket& p) {
   const Envelope& env = p.envelope;
-  Serial.printf("[udp] %s:%u seq=%lu ", p.remoteIp.toString().c_str(), p.remotePort, env.seq);
+  Serial.printf("[control] %s:%u seq=%lu ", p.remoteIp.toString().c_str(), p.remotePort, env.seq);
   switch (env.which_body) {
     case dure_node_v1_Envelope_move_to_tag: {
       const auto& m = env.body.move_to;
@@ -60,14 +56,14 @@ void printPacket(const RxPacket& p) {
 void printStatsIfChanged() {
   static uint32_t lastTotal = 0;
   uint32_t total = 0;
-  for (size_t i = 0; i < size_t(DecodeResult::kCount); ++i) total += udp.count(DecodeResult(i));
+  for (size_t i = 0; i < size_t(DecodeResult::kCount); ++i) total += control.count(DecodeResult(i));
   if (total == lastTotal) return;
   lastTotal = total;
 
-  Serial.print("[udp] 누적");
+  Serial.print("[control] 누적");
   for (size_t i = 0; i < size_t(DecodeResult::kCount); ++i) {
     const DecodeResult r = DecodeResult(i);
-    Serial.printf(" %s=%lu", decodeResultName(r), udp.count(r));
+    Serial.printf(" %s=%lu", decodeResultName(r), control.count(r));
   }
   Serial.println();
 }
@@ -76,17 +72,14 @@ void printStatsIfChanged() {
 
 void setup() {
   Serial.begin(115200);
-  Serial.printf("\n[node] robot_id=%lu UDP 포트=%u\n", config::kRobotId, config::kUdpPort);
+  Serial.println("\n[node] 로봇팔 노드 시작");
 
-  wifi.begin(secrets::kWifiSsid, secrets::kWifiPassword);
-  if (!udp.begin(config::kUdpPort, config::kRobotId)) {
-    Serial.println("[udp] 소켓을 열지 못했다");
-  }
+  // 실패해도 멈추지 않는다. 명령을 받지 못한 채 움직이지 않고 있는다
+  if (!control.begin()) Serial.println("[node] 제어 채널을 열지 못했다. 위의 설정 오류를 확인한다");
 }
 
 void loop() {
-  wifi.update();
-  while (udp.receive(packet)) printPacket(packet);
+  while (control.receive(packet)) printPacket(packet);
 
   static uint32_t lastStatsMs = 0;
   const uint32_t now = millis();
