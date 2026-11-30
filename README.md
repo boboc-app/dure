@@ -46,14 +46,22 @@
 
 ## 저장소 구조
 
-지금은 `protocol/`만 있다. 나머지는 해당 작업을 시작할 때 만든다.
+`protocol/` 외에는 아직 빈 디렉토리다 (`.gitkeep`). 해당 작업을 시작할 때 채운다.
 
 ```
-protocol/   계층 간 메시지 정의의 단일 출처 (node-udp, fleet-mqtt)
-servers/    dashboard-server, control-server (로봇 종류와 무관한 코드만)
-robots/     common(펌웨어 공통, 서보 드라이버), arm, (이후 car 등)
-tools/      Python 스크립트 (테스트, 캘리브레이션, 가상 로봇, 디버그 구독기)
-hardware/, deploy/, docs/
+protocol/                 계층 간 메시지 정의의 단일 출처
+  node-udp/               제어 서버 ↔ 로봇 노드
+  fleet-mqtt/             관제 서버 ↔ 제어 서버
+servers/                  로봇 종류와 무관한 코드만
+  dashboard-server/       관제 서버
+  control-server/         제어 서버
+robots/                   로봇 종류별 펌웨어·ROS 패키지·설정
+  common/                 펌웨어 공통, 서보 드라이버
+  arm/                    로봇팔 (이후 car 등)
+tools/                    Python 스크립트 (테스트, 캘리브레이션, 가상 로봇, 디버그 구독기)
+hardware/                 부품, 배선
+deploy/                   배포 설정
+docs/                     문서
 ```
 
 ## 라이선스
