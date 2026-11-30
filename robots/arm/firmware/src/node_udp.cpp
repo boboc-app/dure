@@ -6,6 +6,7 @@
 // 아두이노 WiFiUDP는 패킷마다 힙을 할당하므로 lwIP 소켓을 직접 쓰고 정적 버퍼로 받는다
 
 bool NodeUdp::begin(uint16_t port, uint32_t robotId) {
+  if (!wifi_.started()) return false;  // 네트워크 스택이 초기화되기 전에는 소켓을 열 수 없다
   robotId_ = robotId;
 
   fd_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -14,7 +15,7 @@ bool NodeUdp::begin(uint16_t port, uint32_t robotId) {
   sockaddr_in addr = {};
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
-  addr.sin_addr.s_addr = htonl(INADDR_ANY);  // IP가 바뀌어도(재접속, DHCP) 그대로 받는다
+  addr.sin_addr.s_addr = htonl(INADDR_ANY);
   if (bind(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
     close(fd_);
     fd_ = -1;
@@ -24,12 +25,14 @@ bool NodeUdp::begin(uint16_t port, uint32_t robotId) {
 }
 
 bool NodeUdp::receive(RxPacket& out) {
+  // WiFi 연결 상태로 막지 않는다. 끊겨 있으면 어차피 들어오는 것이 없고,
+  // 막아 두면 끊기기 직전에 쌓인 패킷이 재접속 뒤에야 늦게 처리된다
   if (fd_ < 0) return false;
 
   for (;;) {
     sockaddr_in from = {};
     socklen_t fromLen = sizeof(from);
-    // 버퍼보다 긴 데이터그램은 잘려서 버퍼 크기만큼 돌아온다 → kTooLong
+    // 버퍼보다 긴 데이터그램은 버퍼 크기만큼 잘려서 돌아온다 → kTooLong
     const int len = recvfrom(fd_, buf_, sizeof(buf_), MSG_DONTWAIT,
                              reinterpret_cast<sockaddr*>(&from), &fromLen);
     if (len < 0) return false;  // 대기 중인 데이터그램 없음 (EWOULDBLOCK)

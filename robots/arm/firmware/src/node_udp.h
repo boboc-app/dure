@@ -5,6 +5,7 @@
 #include <IPAddress.h>
 
 #include "node_packet.h"
+#include "wifi_link.h"
 
 struct RxPacket {
   Envelope envelope;
@@ -14,7 +15,10 @@ struct RxPacket {
 
 class NodeUdp {
  public:
-  // port에 UDP 소켓을 연다. WiFi.mode() 이후에 호출한다 (WiFi 연결 전이어도 된다)
+  explicit NodeUdp(const WifiLink& wifi) : wifi_(wifi) {}
+
+  // port에 UDP 소켓을 연다. wifi.begin() 이후에 호출한다 (연결 전이어도 된다).
+  // 소켓은 모든 주소(INADDR_ANY)에 묶으므로 재접속·IP 변경 뒤에도 다시 열지 않고 그대로 쓴다
   bool begin(uint16_t port, uint32_t robotId);
 
   // 대기 중인 데이터그램을 읽어 유효한 패킷 하나를 out에 채운다.
@@ -25,6 +29,7 @@ class NodeUdp {
   uint32_t count(DecodeResult result) const { return counts_[size_t(result)]; }
 
  private:
+  const WifiLink& wifi_;
   int fd_ = -1;
   uint32_t robotId_ = 0;
   uint8_t buf_[kMaxDatagramSize + 1];  // +1: 최대 길이를 넘는 데이터그램을 알아보기 위함
