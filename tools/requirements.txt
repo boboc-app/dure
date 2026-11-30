@@ -1,0 +1,3 @@
+# tools/ 스크립트 의존성: pip install -r tools/requirements.txt
+grpcio-tools>=1.85  # .proto 컴파일러 (스크립트가 실행할 때 protocol/의 .proto를 컴파일한다)
+protobuf            # 버전은 grpcio-tools가 맞춰 준다

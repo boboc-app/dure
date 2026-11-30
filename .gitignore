@@ -12,7 +12,7 @@ __pycache__/
 
 # PlatformIO
 .pio/
-secrets.h
+/robots/*/firmware/data/config.ini
 
 # Gradle / Kotlin
 .gradle/

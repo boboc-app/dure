@@ -46,7 +46,7 @@
 
 ## 저장소 구조
 
-`protocol/` 외에는 아직 빈 디렉토리다 (`.gitkeep`). 해당 작업을 시작할 때 채운다.
+`protocol/`, `robots/common/firmware/`, `robots/arm/firmware/`, `tools/` 외에는 아직 빈 디렉토리다 (`.gitkeep`). 해당 작업을 시작할 때 채운다.
 
 ```
 protocol/                 계층 간 메시지 정의의 단일 출처
@@ -57,8 +57,12 @@ servers/                  로봇 종류와 무관한 코드만
   control-server/         제어 서버
 robots/                   로봇 종류별 펌웨어·ROS 패키지·설정
   common/                 펌웨어 공통, 서보 드라이버
+    firmware/config/      설정 파일 (보드의 LittleFS에 올린 INI)
+    firmware/network/     WiFi 접속, 제어 채널 (노드 UDP)
   arm/                    로봇팔 (이후 car 등)
+    firmware/             노드 펌웨어 (PlatformIO)
 tools/                    Python 스크립트 (테스트, 캘리브레이션, 가상 로봇, 디버그 구독기)
+  send_node_packet.py     노드 UDP 테스트 패킷 송신
 hardware/                 부품, 배선
 deploy/                   배포 설정
 docs/                     문서
