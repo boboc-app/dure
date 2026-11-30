@@ -5,7 +5,16 @@
 
 // 아두이노 WiFiUDP는 패킷마다 힙을 할당하므로 lwIP 소켓을 직접 쓰고 정적 버퍼로 받는다
 
+NodeUdp::~NodeUdp() { closeSocket(); }
+
+void NodeUdp::closeSocket() {
+  if (fd_ < 0) return;
+  close(fd_);
+  fd_ = -1;
+}
+
 bool NodeUdp::begin(uint16_t port, uint32_t robotId) {
+  closeSocket();
   if (!wifi_.started()) return false;  // 네트워크 스택이 초기화되기 전에는 소켓을 열 수 없다
   robotId_ = robotId;
 
@@ -17,8 +26,7 @@ bool NodeUdp::begin(uint16_t port, uint32_t robotId) {
   addr.sin_port = htons(port);
   addr.sin_addr.s_addr = htonl(INADDR_ANY);
   if (bind(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
-    close(fd_);
-    fd_ = -1;
+    closeSocket();
     return false;
   }
   return true;
