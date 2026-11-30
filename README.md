@@ -70,4 +70,4 @@ docs/                     문서
 
 ## 라이선스
 
-[MIT](LICENSE)
+[Apache-2.0](LICENSE)
