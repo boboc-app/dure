@@ -16,6 +16,8 @@ pip install -r tools/requirements.txt
 
 [노드 UDP 프로토콜](../protocol/node-udp/) 테스트 패킷을 로봇 노드로 보낸다. Envelope에 CRC-32를 붙여 보내고, 보낸 내용을 한 줄씩 출력한다.
 
+> 로봇팔 펌웨어는 지금 서보 1개를 시리얼 명령으로 구동하는 단계라 제어 채널을 열지 않는다. 이 송신기는 제어 채널을 다시 붙이면 쓴다.
+
 ```bash
 python tools/send_node_packet.py <노드 IP> <메시지> [옵션]
 ```

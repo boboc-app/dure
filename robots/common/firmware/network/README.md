@@ -16,12 +16,13 @@ custom_nanopb_protos =
 
 `node.pb.h`는 이 라이브러리가 아니라 프로젝트 쪽에서 nanopb로 생성한다. 그래서 `custom_nanopb_protos`가 없으면 빌드가 실패한다.
 
-`main`은 쓰는 채널만 init한다. WiFi는 처음 쓰는 채널이 시작시키고, 이후 연결 유지는 WiFi 이벤트와 타이머가 맡는다.
+`main`은 `ControlChannel`만 안다. WiFi 연결(`WifiLink`)과 UDP 소켓(`UdpSocket`)은 `ControlChannel`이 갖고 시작시키며, 이후 WiFi 연결 유지는 WiFi 이벤트와 타이머가 맡는다.
 
 ```cpp
+#include "service/control_channel.h"
+
 DeviceConfig config("/config.ini");
-WifiLink wifi(config);
-ControlChannel control(wifi, config);
+ControlChannel control(config);  // WiFi 연결은 ControlChannel 안에 있다
 
 void setup() {
   control.begin();  // 설정 읽기 → WiFi 시작(처음 한 번) → 소켓 열기. 연결은 기다리지 않는다
@@ -44,11 +45,14 @@ void loop() {
 
 ## 구성
 
-| 파일 | 하는 일 |
-|---|---|
-| `wifi_link` | `WifiLink`: STA 접속, 모뎀 절전 끄기, 연결 상태 추적. 끊긴 채 10초 동안 진전이 없으면 직접 재접속 |
-| `control_channel` | `ControlChannel`: UDP 소켓을 열고, 받은 데이터그램 중 유효한 패킷만 넘긴다 |
-| `node_packet` | 데이터그램 해석. 아두이노에 의존하지 않는다 |
+[설계 원칙](../../../../README.md#설계-원칙)의 계층대로 `src/` 아래를 나눈다. 의존은 아래로만 향한다.
+
+| 파일 | 계층 | 하는 일 |
+|---|---|---|
+| `src/service/control_channel` | service | `ControlChannel`: WiFi 연결과 UDP 소켓을 갖고, 받은 데이터그램을 `node_packet`으로 검사해 유효한 패킷만 넘긴다 |
+| `src/driver/node_packet` | driver | 데이터그램 해석. 아두이노에 의존하지 않는다 |
+| `src/io/wifi_link` | io | `WifiLink`: STA 접속, 모뎀 절전 끄기, 연결 상태 추적. 끊긴 채 10초 동안 진전이 없으면 직접 재접속 |
+| `src/io/udp_socket` | io | `UdpSocket`: 포트에 묶어 데이터그램을 받는다. 패킷마다 힙을 쓰지 않도록 lwIP 소켓을 직접 쓰고, 부르는 쪽 버퍼에 담는다 |
 
 ## 수신 처리 순서
 

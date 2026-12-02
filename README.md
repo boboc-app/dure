@@ -25,7 +25,7 @@
 | 제어 서버 | ROS 2, C++ (ML 정책은 Python) | 여러 로봇의 실제 동작 조율, 궤적, 원격조작, 데이터 기록 |
 | 로봇 노드 | ESP32-S3 N16R8, C++ (PlatformIO + Arduino) | 로봇 1대의 관절 명령 실행, 상태 수집, 안전 정지 |
 
-서보 어댑터 보드는 코드가 없는 전원·신호 변환 장치다.
+서보 어댑터 보드(Waveshare Bus Servo Adapter (A))는 코드가 없는 전원·신호 변환 장치다.
 
 ### 통신
 
@@ -41,6 +41,14 @@
 - 빠른 경로와 느린 경로를 분리한다: 실시간 관절 명령은 UDP, 관제 메시지는 MQTT.
 - 모든 계층 간 메시지에 버전을 둔다. Protobuf 필드 번호는 재사용하지 않는다.
 - 로봇 종류별 코드는 `robots/{종류}` 안에 모은다. 서버는 로봇 종류를 몰라도 동작해야 한다.
+- 코드도 계층을 지킨다. 펌웨어 코드는 장치 종류(`servo`, `network` 등)로 먼저 나누고, 그 안을 세 계층으로 나눈다. 같은 종류의 장치를 여러 제품으로 바꿔 가며 쓰므로, 한 종류의 코드를 한곳에 모으려고 종류를 위에 둔다.
+  - `io`: 물리 장치를 직접 다룬다 (반이중 UART 버스, WiFi 접속)
+  - `driver`: 장치와 SW 사이를 번역한다 (서보 레지스터 ↔ 위치·상태, 데이터그램 ↔ 메시지)
+  - `service`: `main`이 부르는 기능 단위 (관절, 제어 채널). `main`은 `service`만 안다. 로봇 종류별 펌웨어의 코드도 같은 이름 아래 둔다 (예: `robots/arm/firmware/src/service/joint`)
+  - 의존은 아래로만 향한다. 위 계층은 아래 계층 객체에 일을 시키고 그 세부는 그 객체가 맡으며, 아래 계층은 위 계층을 모른다. include도 `"io/sts_bus.h"`처럼 계층이 드러나게 쓴다.
+  - 예: `main`은 `Joint`만 알고, 서보와의 통신은 `Joint`가 전담한다. 요청은 `ControlChannel`로만 받고, WiFi 연결과 UDP 소켓은 `ControlChannel`이 관리한다.
+  - 아래 계층 객체는 그것을 쓰는 객체가 갖고(멤버) 시작시킨다. 여러 객체가 나눠 쓰는 것(설정 파일, 서보 여러 개가 물린 버스 등)은 그 객체들을 가진 쪽이 만들어 넘긴다. 설정(`config`)은 모든 계층이 쓰는 기반이라 계층 밖에 둔다.
+  - 계층과 인터페이스는 별개다. 계층은 책임과 소유를 나누는 것이고, 인터페이스는 바꿔 끼울 필요가 있을 때만 만든다 (예: 서보 종류를 바꿀 수 있게 둔 `PositionServo`).
 - 이른 추상화를 피한다: 로봇팔 한 종류로 끝까지 만든 뒤, 두 번째 종류를 붙일 때 공통점을 뽑는다.
 - 실물 로봇이 1대일 때도 가상 로봇(같은 UDP 프로토콜을 쓰는 에뮬레이터)으로 다중 로봇을 테스트한다.
 
@@ -56,11 +64,12 @@ servers/                  로봇 종류와 무관한 코드만
   dashboard-server/       관제 서버
   control-server/         제어 서버
 robots/                   로봇 종류별 펌웨어·ROS 패키지·설정
-  common/                 펌웨어 공통, 서보 드라이버
-    firmware/config/      설정 파일 (보드의 LittleFS에 올린 INI)
-    firmware/network/     WiFi 접속, 제어 채널 (노드 UDP)
+  common/                 펌웨어 공통 (장치 종류 → io / driver / service)
+    firmware/config/      설정 파일 (보드의 LittleFS에 올린 INI). 모든 계층이 쓰는 기반
+    firmware/network/src/ io: WiFi 접속, UDP 소켓 / driver: 노드 UDP 패킷 / service: 제어 채널
+    firmware/servo/src/   io: 서보 버스 / driver: 서보 인터페이스, Feetech STS 계열 드라이버
   arm/                    로봇팔 (이후 car 등)
-    firmware/             노드 펌웨어 (PlatformIO)
+    firmware/             노드 펌웨어 (PlatformIO). src/service: 관절
 tools/                    Python 스크립트 (테스트, 캘리브레이션, 가상 로봇, 디버그 구독기)
   send_node_packet.py     노드 UDP 테스트 패킷 송신
 hardware/                 부품, 배선

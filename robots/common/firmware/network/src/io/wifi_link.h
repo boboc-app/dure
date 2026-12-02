@@ -9,7 +9,7 @@
 
 // WiFi 스테이션 접속과 유지. 설정 파일의 [wifi] 섹션을 쓴다.
 // 아두이노 전역 WiFi를 감싸므로 인스턴스는 하나만 만든다.
-// 채널이 ensureStarted()로 시작시키며, 이후 연결 유지는 WiFi 이벤트와 타이머가 맡는다 (주기 호출 불필요).
+// ControlChannel이 갖고 ensureStarted()로 시작시키며, 이후 연결 유지는 WiFi 이벤트와 타이머가 맡는다 (주기 호출 불필요).
 class WifiLink {
  public:
   explicit WifiLink(DeviceConfig& config) : config_(config) {}
