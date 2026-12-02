@@ -66,7 +66,7 @@ servers/                  로봇 종류와 무관한 코드만
 robots/                   로봇 종류별 펌웨어·ROS 패키지·설정
   common/                 펌웨어 공통 (장치 종류 → io / driver / service)
     firmware/config/      설정 파일 (보드의 LittleFS에 올린 INI). 모든 계층이 쓰는 기반
-    firmware/network/src/ io: WiFi 접속 / driver: 노드 UDP 패킷 / service: 제어 채널
+    firmware/network/src/ io: WiFi 접속, UDP 소켓 / driver: 노드 UDP 패킷 / service: 제어 채널
     firmware/servo/src/   io: 서보 버스 / driver: 서보 인터페이스, Feetech STS 계열 드라이버
   arm/                    로봇팔 (이후 car 등)
     firmware/             노드 펌웨어 (PlatformIO). src/service: 관절
