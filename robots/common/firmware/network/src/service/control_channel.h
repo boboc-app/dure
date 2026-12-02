@@ -7,8 +7,8 @@
 #include <IPAddress.h>
 
 #include "device_config.h"
-#include "node_packet.h"
-#include "wifi_link.h"
+#include "driver/node_packet.h"
+#include "io/wifi_link.h"
 
 struct RxPacket {
   Envelope envelope;

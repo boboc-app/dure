@@ -1,6 +1,6 @@
 #pragma once
 
-// 위치 제어 서보 하나의 인터페이스. 서보 종류(제조사·계열)마다 구현한다 (예: sts_servo.h).
+// 위치 제어 서보 하나의 인터페이스. 서보 종류(제조사·계열)마다 구현한다 (예: driver/sts_servo.h).
 // 관절처럼 서보를 쓰는 쪽은 이 인터페이스만 알고, 메모리 표·패킷 형식은 구현 안에 둔다.
 //
 // - 위치는 서보 고유 단위(스텝)로 주고받는다. 각도로 바꾸는 일은 쓰는 쪽이 stepsPerTurn()으로 한다
@@ -9,23 +9,7 @@
 
 #include <stdint.h>
 
-enum class ServoResult : uint8_t {
-  kOk = 0,
-  kTimeout,     // 응답 없음
-  kCorrupt,     // 깨진 응답만 받음 (체크섬·길이 오류)
-  kBadRequest,  // 인자가 틀려 보내지 않음 (설정 없음, 범위 밖 등)
-  kCount,
-};
-
-inline const char* servoResultName(ServoResult result) {
-  switch (result) {
-    case ServoResult::kOk: return "ok";
-    case ServoResult::kTimeout: return "timeout";
-    case ServoResult::kCorrupt: return "corrupt";
-    case ServoResult::kBadRequest: return "bad_request";
-    default: return "?";
-  }
-}
+#include "io/servo_result.h"
 
 // 서보에서 읽은 상태
 struct ServoState {

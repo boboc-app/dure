@@ -12,9 +12,9 @@
 // 명령이 실패하면 이유를 시리얼로 출력하고 false를 돌려준다.
 
 #include "device_config.h"
-#include "position_servo.h"
-#include "sts_bus.h"
-#include "sts_servo.h"
+#include "driver/position_servo.h"
+#include "driver/sts_servo.h"
+#include "io/sts_bus.h"
 
 struct JointState {
   bool valid = false;  // 마지막 읽기에서 응답을 받았나. false면 servo는 그 전에 읽은 값

@@ -8,13 +8,13 @@
 
 #include <HardwareSerial.h>
 
-#include "position_servo.h"
-#include "sts_packet.h"
+#include "io/servo_result.h"
+#include "io/sts_packet.h"
 
-// 서보의 응답 결과 (결과 코드는 PositionServo와 같은 것을 쓴다)
+// 서보의 응답 결과 (결과 코드는 드라이버를 거쳐 위로 그대로 올라간다)
 struct ServoReply {
   ServoResult result;
-  uint8_t status;  // 응답의 상태 비트 (sts_registers.h). kOk일 때만 의미가 있다
+  uint8_t status;  // 응답의 상태 비트 (driver/sts_registers.h). kOk일 때만 의미가 있다
 };
 
 class StsBus {

@@ -7,7 +7,7 @@
 #include <string.h>
 
 #include "device_config.h"
-#include "joint.h"
+#include "service/joint.h"
 
 namespace {
 

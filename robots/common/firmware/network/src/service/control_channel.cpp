@@ -1,4 +1,4 @@
-#include "control_channel.h"
+#include "service/control_channel.h"
 
 #include <lwip/sockets.h>
 #include <unistd.h>

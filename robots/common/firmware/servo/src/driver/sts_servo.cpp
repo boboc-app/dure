@@ -1,8 +1,8 @@
-#include "sts_servo.h"
+#include "driver/sts_servo.h"
 
 #include <Arduino.h>
 
-#include "sts_registers.h"
+#include "driver/sts_registers.h"
 
 namespace {
 

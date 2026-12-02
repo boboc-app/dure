@@ -19,6 +19,8 @@ custom_nanopb_protos =
 `main`은 `ControlChannel`만 안다. WiFi 연결(`WifiLink`)은 `ControlChannel`이 갖고 시작시키며, 이후 연결 유지는 WiFi 이벤트와 타이머가 맡는다.
 
 ```cpp
+#include "service/control_channel.h"
+
 DeviceConfig config("/config.ini");
 ControlChannel control(config);  // WiFi 연결은 ControlChannel 안에 있다
 
@@ -43,11 +45,15 @@ void loop() {
 
 ## 구성
 
-| 파일 | 하는 일 |
-|---|---|
-| `wifi_link` | `WifiLink`: STA 접속, 모뎀 절전 끄기, 연결 상태 추적. 끊긴 채 10초 동안 진전이 없으면 직접 재접속 |
-| `control_channel` | `ControlChannel`: WiFi 연결(`WifiLink`)을 갖고, UDP 소켓을 열어 받은 데이터그램 중 유효한 패킷만 넘긴다 |
-| `node_packet` | 데이터그램 해석. 아두이노에 의존하지 않는다 |
+[설계 원칙](../../../../README.md#설계-원칙)의 계층대로 `src/` 아래를 나눈다. 의존은 아래로만 향한다.
+
+| 파일 | 계층 | 하는 일 |
+|---|---|---|
+| `src/service/control_channel` | service | `ControlChannel`: WiFi 연결(`WifiLink`)을 갖고, UDP 소켓을 열어 받은 데이터그램 중 유효한 패킷만 넘긴다 |
+| `src/driver/node_packet` | driver | 데이터그램 해석. 아두이노에 의존하지 않는다 |
+| `src/io/wifi_link` | io | `WifiLink`: STA 접속, 모뎀 절전 끄기, 연결 상태 추적. 끊긴 채 10초 동안 진전이 없으면 직접 재접속 |
+
+UDP 소켓은 지금 `ControlChannel` 안에서 직접 다룬다. 수십 줄이라 그대로 두고, State·Ack 송신을 붙일 때 `io`로 뺄지 정한다.
 
 ## 수신 처리 순서
 

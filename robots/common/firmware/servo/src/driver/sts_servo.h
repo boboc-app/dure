@@ -5,8 +5,8 @@
 // 모델 번호는 확인용으로 출력만 하고, 모델로 동작을 바꾸지 않는다.
 
 #include "device_config.h"
-#include "position_servo.h"
-#include "sts_bus.h"
+#include "driver/position_servo.h"
+#include "io/sts_bus.h"
 
 class StsServo : public PositionServo {
  public:

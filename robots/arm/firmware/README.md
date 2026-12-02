@@ -19,7 +19,7 @@ ESP32-S3 N16R8용 PlatformIO(Arduino) 프로젝트. 지금은 **서보 1개**를
 - DC 입력은 서보 커넥터로 그대로 나가므로 서보 전압에 맞춘다 (Waveshare 기준 9~12.6V, 5~8.4V도 된다)
 - 논리 레벨이 3.3V라 ESP32에 바로 이어도 된다
 
-핀은 `src/joint.cpp`의 `kServoTxPin`·`kServoRxPin`이다.
+핀은 `src/service/joint.cpp`의 `kServoTxPin`·`kServoRxPin`이다.
 
 ## 설정 파일
 
@@ -104,10 +104,10 @@ pio device monitor       # 시리얼 출력·명령 입력 (115200)
 | 파일 | 하는 일 |
 |---|---|
 | `src/main.cpp` | 시리얼 명령 처리, 관절 상태 출력 (1초마다). `Joint`만 알고 서보는 모른다 |
-| `src/joint.{h,cpp}` | `Joint`: 서보 1개를 관절 각도로 구동 (보정값, 보간, 클램프, 속도 제한, 토크). 서보 버스와 서보를 멤버로 갖고 서보와의 통신을 전담한다. 제어 코드는 서보를 `PositionServo` 인터페이스로만 다룬다 |
+| `src/service/joint.{h,cpp}` | `Joint`: 서보 1개를 관절 각도로 구동 (보정값, 보간, 클램프, 속도 제한, 토크). 서보 버스와 서보를 멤버로 갖고 서보와의 통신을 전담한다. 제어 코드는 서보를 `PositionServo` 인터페이스로만 다룬다 |
 | `config.example.ini` | 설정 파일 견본 |
 
-서보 종류를 바꿀 때는 `joint.h`의 서보 멤버(`StsBus`, `StsServo`)를 다른 `PositionServo` 구현으로 바꾼다. 방법은 [`servo` README](../../common/firmware/servo/#다른-서보-붙이기)에 있다.
+코드는 [설계 원칙](../../../README.md#설계-원칙)의 계층(`io`·`driver`·`service`)대로 둔다. `main`은 `service`만 안다. 서보 종류를 바꿀 때는 `service/joint.h`의 서보 멤버(`StsBus`, `StsServo`)를 다른 `PositionServo` 구현으로 바꾼다. 방법은 [`servo` README](../../common/firmware/servo/#다른-서보-붙이기)에 있다.
 
 ## 아직 하지 않은 것
 
