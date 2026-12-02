@@ -1,21 +1,47 @@
 // 로봇팔 노드 펌웨어.
-// 지금은 제어 채널 수신까지만 한다. 받은 패킷은 시리얼로 출력한다.
+// 지금은 제어 채널로 받은 명령으로 서보 1개를 구동한다. 받은 패킷, 명령 결과, 서보 상태는 시리얼로 출력한다.
+// 안전 상태(타임아웃 등)와 State·Ack 송신은 아직 없다.
 
 #include <Arduino.h>
 
 #include "control_channel.h"
 #include "device_config.h"
+#include "joint.h"
+#include "sts_bus.h"
 #include "wifi_link.h"
 
 namespace {
 
+// 서보 어댑터 보드 배선 (UART1)
+constexpr int8_t kServoTxPin = 17;
+constexpr int8_t kServoRxPin = 18;
+constexpr uint32_t kServoBaud = 1000000;  // STS3215 공장 기본값
+
 constexpr uint32_t kStatsIntervalMs = 5000;
+constexpr uint32_t kJointPrintIntervalMs = 1000;
 
 // 설정은 처음 필요할 때 읽고, WiFi는 처음 쓰는 채널이 시작시킨다
 DeviceConfig config("/config.ini");
 WifiLink wifi(config);
 ControlChannel control(wifi, config);
+StsBus servoBus(Serial1);
+Joint joint(servoBus, config);
 RxPacket packet;
+
+// 비상정지를 받으면 ESTOP_RELEASE가 올 때까지 토크 켜기와 이동 명령을 거부한다.
+// 안전 상태(IDLE/ACTIVE/TIMEOUT/ESTOP/FAULT)를 넣을 때 그쪽으로 옮긴다
+bool estopLatched = false;
+// 마지막으로 받은 Reliable 명령. 같은 cmd_id는 재전송이므로 다시 적용하지 않는다
+uint32_t lastCmdId = 0;
+
+const char* ackResultName(AckResult result) {
+  switch (result) {
+    case dure_node_v1_AckResult_ACK_RESULT_OK: return "ok";
+    case dure_node_v1_AckResult_ACK_RESULT_REJECTED: return "rejected";
+    case dure_node_v1_AckResult_ACK_RESULT_INVALID: return "invalid";
+    default: return "?";
+  }
+}
 
 void printTargets(const float* targets, pb_size_t count) {
   Serial.print('[');
@@ -52,6 +78,97 @@ void printPacket(const RxPacket& p) {
   Serial.println();
 }
 
+// Reliable 명령(MoveTo, Command)을 적용해도 되는가. 재전송과 cmd_id 0(없음)은 적용하지 않는다
+bool acceptCmdId(uint32_t cmdId) {
+  if (cmdId == 0) {
+    Serial.println("[node] cmd_id=0 → invalid");
+    return false;
+  }
+  if (cmdId == lastCmdId) {
+    Serial.printf("[node] cmd_id=%lu 재전송: 다시 적용하지 않는다\n", cmdId);
+    return false;
+  }
+  lastCmdId = cmdId;
+  return true;
+}
+
+AckResult applyCommand(dure_node_v1_CommandKind kind) {
+  switch (kind) {
+    case dure_node_v1_CommandKind_COMMAND_KIND_TORQUE_ON:
+      return estopLatched ? dure_node_v1_AckResult_ACK_RESULT_REJECTED : joint.torqueOn();
+    case dure_node_v1_CommandKind_COMMAND_KIND_TORQUE_OFF:
+      return joint.torqueOff();
+    case dure_node_v1_CommandKind_COMMAND_KIND_ESTOP_RELEASE:
+      if (estopLatched) Serial.println("[node] 비상정지 해제");
+      estopLatched = false;
+      return dure_node_v1_AckResult_ACK_RESULT_OK;
+    default:
+      return dure_node_v1_AckResult_ACK_RESULT_INVALID;
+  }
+}
+
+// MoveTo와 StreamSetpoint는 같은 보간기로 들어간다
+AckResult applyTarget(const float* targets, pb_size_t count, uint32_t durationMs) {
+  if (estopLatched) return dure_node_v1_AckResult_ACK_RESULT_REJECTED;
+  return joint.setTarget(targets, count, durationMs, millis());
+}
+
+void handlePacket(const Envelope& env) {
+  switch (env.which_body) {
+    case dure_node_v1_Envelope_move_to_tag: {
+      const auto& m = env.body.move_to;
+      if (!acceptCmdId(m.cmd_id)) break;
+      const AckResult result = applyTarget(m.targets, m.targets_count, m.duration_ms);
+      Serial.printf("[node] cmd_id=%lu → %s\n", m.cmd_id, ackResultName(result));
+      break;
+    }
+    case dure_node_v1_Envelope_stream_setpoint_tag: {
+      const auto& s = env.body.stream_setpoint;
+      const AckResult result = applyTarget(s.targets, s.targets_count, s.duration_ms);
+      // Stream은 자주 오므로 거부될 때만 출력한다
+      if (result != dure_node_v1_AckResult_ACK_RESULT_OK) {
+        Serial.printf("[node] StreamSetpoint → %s\n", ackResultName(result));
+      }
+      break;
+    }
+    case dure_node_v1_Envelope_command_tag: {
+      const auto& c = env.body.command;
+      if (!acceptCmdId(c.cmd_id)) break;
+      Serial.printf("[node] cmd_id=%lu → %s\n", c.cmd_id, ackResultName(applyCommand(c.kind)));
+      break;
+    }
+    case dure_node_v1_Envelope_estop_tag:
+      // 토크는 유지한 채 지금 지령 위치에서 멈춘다
+      if (!estopLatched) Serial.println("[node] 비상정지: 지금 위치에서 멈추고 ESTOP_RELEASE까지 이동 명령을 거부한다");
+      estopLatched = true;
+      joint.hold();
+      break;
+    default:  // Heartbeat: 아직 하는 일이 없다 (명령 타임아웃을 넣을 때 쓴다)
+      break;
+  }
+}
+
+// 서보 상태. 응답이 없으면 마지막으로 읽은 값 대신 '-'
+void printJoint() {
+  if (!joint.hasServo()) return;
+  const ServoState& st = joint.state();
+  Serial.printf("[joint] id=%u torque=%s", joint.id(), joint.torqueEnabled() ? "on" : "off");
+  if (st.valid) {
+    Serial.printf(" raw=%d", st.raw);
+    if (joint.calibrated()) Serial.printf(" rad=%.3f", st.position);
+    Serial.printf(" load=%.2f temp=%u volt=%.1f status=0x%02x", st.load, st.temperatureC, st.voltageDv / 10.0f,
+                  st.status);
+  } else {
+    Serial.print(" -");
+  }
+  Serial.print(" | bus");
+  for (size_t i = 0; i < size_t(BusResult::kCount); ++i) {
+    const BusResult r = BusResult(i);
+    Serial.printf(" %s=%lu", busResultName(r), servoBus.count(r));
+  }
+  Serial.println();
+}
+
 // 버려진 데이터그램을 확인할 수 있게, 결과별 누적 수가 바뀌었을 때만 출력한다
 void printStatsIfChanged() {
   static uint32_t lastTotal = 0;
@@ -71,20 +188,34 @@ void printStatsIfChanged() {
 }  // namespace
 
 void setup() {
+  // 출력이 몰려도 loop(서보 제어 주기)가 시리얼 송신을 기다리며 막히지 않게 송신 버퍼를 둔다
+  Serial.setTxBufferSize(2048);
   Serial.begin(115200);
   Serial.println("\n[node] 로봇팔 노드 시작");
+
+  servoBus.begin(kServoBaud, kServoRxPin, kServoTxPin);
+  joint.begin();
 
   // 실패해도 멈추지 않는다. 명령을 받지 못한 채 움직이지 않고 있는다
   if (!control.begin()) Serial.println("[node] 제어 채널을 열지 못했다. 위의 설정 오류를 확인한다");
 }
 
 void loop() {
-  while (control.receive(packet)) printPacket(packet);
+  while (control.receive(packet)) {
+    printPacket(packet);
+    handlePacket(packet.envelope);
+  }
+  joint.update(millis());
 
-  static uint32_t lastStatsMs = 0;
   const uint32_t now = millis();
+  static uint32_t lastStatsMs = 0;
   if (now - lastStatsMs >= kStatsIntervalMs) {
     lastStatsMs = now;
     printStatsIfChanged();
+  }
+  static uint32_t lastJointPrintMs = 0;
+  if (now - lastJointPrintMs >= kJointPrintIntervalMs) {
+    lastJointPrintMs = now;
+    printJoint();
   }
 }
