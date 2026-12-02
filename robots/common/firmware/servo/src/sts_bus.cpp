@@ -6,22 +6,12 @@
 namespace {
 
 // 서보가 명령을 받고 응답을 시작하기까지 기다리는 시간.
-// STS3215의 공장 기본 응답 지연(Return_Delay_Time 250 = 500us)에 여유를 둔다
+// STS 계열의 공장 기본 응답 지연(Return_Delay_Time 250 = 500us)에 여유를 둔다
 constexpr uint32_t kReplyLatencyUs = 1000;
 
 bool expired(uint32_t deadlineUs) { return int32_t(micros() - deadlineUs) >= 0; }
 
 }  // namespace
-
-const char* busResultName(BusResult result) {
-  switch (result) {
-    case BusResult::kOk: return "ok";
-    case BusResult::kTimeout: return "timeout";
-    case BusResult::kCorrupt: return "corrupt";
-    case BusResult::kBadRequest: return "bad_request";
-    default: return "?";
-  }
-}
 
 void StsBus::begin(uint32_t baud, int8_t rxPin, int8_t txPin) {
   serial_.begin(baud, SERIAL_8N1, rxPin, txPin);
@@ -30,14 +20,14 @@ void StsBus::begin(uint32_t baud, int8_t rxPin, int8_t txPin) {
 
 ServoReply StsBus::read(uint8_t id, uint8_t address, uint8_t* data, uint8_t length) {
   txSize_ = sts::buildRead(id, address, length, tx_);
-  if (txSize_ == 0) return record(BusResult::kBadRequest);
+  if (txSize_ == 0) return record(ServoResult::kBadRequest);
   send();
   return receiveReply(id, length, data);
 }
 
 ServoReply StsBus::write(uint8_t id, uint8_t address, const uint8_t* data, uint8_t length) {
   txSize_ = sts::buildWrite(id, address, data, length, tx_);
-  if (txSize_ == 0) return record(BusResult::kBadRequest);
+  if (txSize_ == 0) return record(ServoResult::kBadRequest);
   send();
   return receiveReply(id, 0, nullptr);
 }
@@ -100,12 +90,12 @@ ServoReply StsBus::receiveReply(uint8_t id, uint8_t length, uint8_t* data) {
       continue;
     }
     if (data != nullptr) memcpy(data, parser_.params(), length);
-    return record(BusResult::kOk, parser_.status());
+    return record(ServoResult::kOk, parser_.status());
   }
-  return record(sawCorrupt ? BusResult::kCorrupt : BusResult::kTimeout);
+  return record(sawCorrupt ? ServoResult::kCorrupt : ServoResult::kTimeout);
 }
 
-ServoReply StsBus::record(BusResult result, uint8_t status) {
+ServoReply StsBus::record(ServoResult result, uint8_t status) {
   ++counts_[size_t(result)];
   return {result, status};
 }

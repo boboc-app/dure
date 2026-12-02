@@ -8,6 +8,7 @@
 #include "device_config.h"
 #include "joint.h"
 #include "sts_bus.h"
+#include "sts_servo.h"
 #include "wifi_link.h"
 
 namespace {
@@ -15,7 +16,7 @@ namespace {
 // 서보 어댑터 보드 배선 (UART1)
 constexpr int8_t kServoTxPin = 17;
 constexpr int8_t kServoRxPin = 18;
-constexpr uint32_t kServoBaud = 1000000;  // STS3215 공장 기본값
+constexpr uint32_t kServoBaud = 1000000;  // Feetech STS 계열 공장 기본값
 
 constexpr uint32_t kStatsIntervalMs = 5000;
 constexpr uint32_t kJointPrintIntervalMs = 1000;
@@ -24,8 +25,10 @@ constexpr uint32_t kJointPrintIntervalMs = 1000;
 DeviceConfig config("/config.ini");
 WifiLink wifi(config);
 ControlChannel control(wifi, config);
+// 서보 종류를 바꿀 때는 servo만 다른 PositionServo 구현으로 바꾼다
 StsBus servoBus(Serial1);
-Joint joint(servoBus, config);
+StsServo servo(servoBus, config);
+Joint joint(servo, config);
 RxPacket packet;
 
 // 비상정지를 받으면 ESTOP_RELEASE가 올 때까지 토크 켜기와 이동 명령을 거부한다.
@@ -148,23 +151,23 @@ void handlePacket(const Envelope& env) {
   }
 }
 
-// 서보 상태. 응답이 없으면 마지막으로 읽은 값 대신 '-'
+// 관절·서보 상태. 응답이 없으면 마지막으로 읽은 값 대신 '-'
 void printJoint() {
-  if (!joint.hasServo()) return;
-  const ServoState& st = joint.state();
-  Serial.printf("[joint] id=%u torque=%s", joint.id(), joint.torqueEnabled() ? "on" : "off");
+  if (!joint.started()) return;
+  const JointState& st = joint.state();
+  Serial.printf("[joint] torque=%s", joint.torqueEnabled() ? "on" : "off");
   if (st.valid) {
-    Serial.printf(" raw=%d", st.raw);
+    Serial.printf(" raw=%ld", long(st.servo.position));
     if (joint.calibrated()) Serial.printf(" rad=%.3f", st.position);
-    Serial.printf(" load=%.2f temp=%u volt=%.1f status=0x%02x", st.load, st.temperatureC, st.voltageDv / 10.0f,
-                  st.status);
+    Serial.printf(" load=%.2f temp=%d volt=%.1f status=0x%02x", st.servo.load, st.servo.temperatureC,
+                  st.servo.voltage, unsigned(st.servo.status));
   } else {
     Serial.print(" -");
   }
-  Serial.print(" | bus");
-  for (size_t i = 0; i < size_t(BusResult::kCount); ++i) {
-    const BusResult r = BusResult(i);
-    Serial.printf(" %s=%lu", busResultName(r), servoBus.count(r));
+  Serial.printf(" | servo id=%u", servo.id());
+  for (size_t i = 0; i < size_t(ServoResult::kCount); ++i) {
+    const ServoResult r = ServoResult(i);
+    Serial.printf(" %s=%lu", servoResultName(r), servoBus.count(r));
   }
   Serial.println();
 }
@@ -194,7 +197,8 @@ void setup() {
   Serial.println("\n[node] 로봇팔 노드 시작");
 
   servoBus.begin(kServoBaud, kServoRxPin, kServoTxPin);
-  joint.begin();
+  // 서보 설정이 틀리면 관절을 시작하지 않는다 (관절 명령은 거부된다)
+  if (servo.begin()) joint.begin();
 
   // 실패해도 멈추지 않는다. 명령을 받지 못한 채 움직이지 않고 있는다
   if (!control.begin()) Serial.println("[node] 제어 채널을 열지 못했다. 위의 설정 오류를 확인한다");

@@ -21,18 +21,18 @@ mkdir -p data && cp config.example.ini data/config.ini   # 값을 채운다 (커
 pio run -t uploadfs                                       # 설정 파일을 보드에 올린다
 ```
 
-설정을 바꿀 때는 `uploadfs`만 다시 하면 된다. `[node]`·`[wifi]`·`[control]` 키는 [`network` README](../../common/firmware/network/#설정-configini)에 있고, `[joint]`는 아래와 같다.
+설정을 바꿀 때는 `uploadfs`만 다시 하면 된다. `[node]`·`[wifi]`·`[control]` 키는 [`network` README](../../common/firmware/network/#설정-configini)에, `[servo]`는 [`servo` README](../../common/firmware/servo/#설정-configini)에 있고, `[joint]`는 아래와 같다.
 
 | 키 | 값 |
 |---|---|
-| `joint.id` | 구동할 서보 ID (0~253). 없으면 서보를 쓰지 않는다 |
-| `joint.zero` | 0 rad인 서보 위치 (0~4095, 한 바퀴 4096) |
-| `joint.min`, `joint.max` | 이동 한계 (서보 위치). `min ≤ zero ≤ max`, `min < max` |
+| `servo.id` | 구동할 서보 ID (0~253). 없거나 틀리면 서보를 쓰지 않는다 |
+| `joint.zero` | 0 rad인 서보 위치 [스텝] |
+| `joint.min`, `joint.max` | 이동 한계 [스텝]. 서보의 위치 범위(STS 계열 0~4095) 안이고 `min ≤ zero ≤ max`, `min < max` |
 
 `zero`·`min`·`max`가 없거나 틀리면 서보 상태는 읽지만 토크를 켜지 않는다. 서보를 손으로 돌리면서 시리얼에 찍히는 `raw` 값을 보고 채운다. 팔에 달지 않은 서보라면 `zero = 2048`, `min = 1024`, `max = 3072`(±90°)처럼 줘도 된다.
 
-- STS3215는 위치 모드에서 0~4095만 쓴다. 이동 범위가 0과 4095 사이의 경계를 넘으면 안 된다
-- 관절 각도 [rad] = (서보 위치 - zero) × 2π / 4096
+- STS 계열은 위치 모드에서 0~4095만 쓴다. 이동 범위가 0과 4095 사이의 경계를 넘으면 안 된다
+- 관절 각도 [rad] = (서보 위치 - zero) × 2π / 서보의 한 바퀴 스텝 수(STS 계열 4096)
 
 ## 빌드·업로드
 
@@ -49,13 +49,14 @@ pio device monitor       # 시리얼 출력 (115200)
 
 ### 서보 통신
 
-부팅하면 `[joint] 서보 id=1: 모델 777, 토크 꺼짐`처럼 서보를 확인한 결과가 나오고, 이후 1초마다 상태가 찍힌다.
+부팅하면 `[servo] STS id=1: 모델 번호 777, 토크 꺼짐`처럼 서보를 확인한 결과가 나오고, 이후 1초마다 상태가 찍힌다.
 
 ```
-[joint] id=1 torque=off raw=2051 rad=0.002 load=0.00 temp=28 volt=12.1 status=0x00 | bus ok=120 timeout=0 corrupt=0 bad_request=0
+[joint] torque=off raw=2051 rad=0.002 load=0.00 temp=28 volt=12.1 status=0x00 | servo id=1 ok=120 timeout=0 corrupt=0 bad_request=0
 ```
 
-- `응답 없음 (timeout)`이면 배선(TX·RX가 엇갈렸는지), 서보 전원, `joint.id`를 본다
+- `응답 없음 (timeout)`이면 배선(TX·RX가 엇갈렸는지), 서보 전원, `servo.id`를 본다
+- 모델 번호는 확인용이다. STS3215는 777이고, ST3215가 어떤 값을 보내는지는 보드에서 확인한다
 - `status`는 서보 상태 비트다 (bit0 전압, bit1 각도 센서, bit2 과열, bit3 과전류, bit5 과부하)
 
 ### 제어 채널과 구동
@@ -95,7 +96,9 @@ python tools/send_node_packet.py 192.168.0.42 command torque-off
 | 파일 | 하는 일 |
 |---|---|
 | `src/main.cpp` | 채널·서보 init, 받은 패킷을 명령으로 처리, 출력 (패킷, 명령 결과, 서보 상태 1초마다, 결과별 누적 수는 바뀌었을 때만 5초마다) |
-| `src/joint.{h,cpp}` | `Joint`: 서보 1개를 관절 각도로 구동 (보정값, 보간, 클램프, 속도 제한, 토크) |
+| `src/joint.{h,cpp}` | `Joint`: 서보 1개를 관절 각도로 구동 (보정값, 보간, 클램프, 속도 제한, 토크). 서보는 `PositionServo` 인터페이스로만 다룬다 |
+
+서보 종류를 바꿀 때는 `main.cpp`에서 `StsServo` 대신 다른 `PositionServo` 구현을 만든다. 방법은 [`servo` README](../../common/firmware/servo/#다른-서보-붙이기)에 있다.
 | `config.example.ini` | 설정 파일 견본 |
 
 ## 아직 하지 않은 것

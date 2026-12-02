@@ -1,40 +1,35 @@
 #pragma once
 
-// 관절 하나를 STS3215 서보 하나로 구동한다. 팔 전체로 넓히기 전에 서보 1개로 구동을 확인하는 단계다.
+// 관절 하나를 서보 하나로 구동한다. 팔 전체로 넓히기 전에 서보 1개로 구동을 확인하는 단계다.
+// 서보는 PositionServo 인터페이스로만 다루므로 서보 종류와 무관하다.
 //
-// - 설정 파일 [joint]의 서보 ID, 영점, 한계(서보 위치)를 쓴다
-// - 관절 각도 [rad] = (서보 위치 - 영점) × 2π / 4096
+// - 설정 파일 [joint]의 영점·한계(서보 위치 [스텝])를 쓴다
+// - 관절 각도 [rad] = (서보 위치 - 영점) × 2π / 서보의 한 바퀴 스텝 수
 // - 목표가 오면 지금 지령 위치에서 목표까지 duration_ms 동안 선형 보간한다 (MoveTo·StreamSetpoint 공통)
 // - 어떤 목표든 한계로 클램프하고, 지령 위치가 바뀌는 속도를 제한한다
 // - 토크는 명령으로만 켜고 끈다. 부팅 때는 서보의 토크 상태를 건드리지 않는다
 
 #include "device_config.h"
 #include "node.pb.h"
-#include "sts_bus.h"
+#include "position_servo.h"
 
 using AckResult = dure_node_v1_AckResult;
 
-// 서보에서 읽은 상태
-struct ServoState {
-  bool valid = false;        // 마지막 읽기에서 응답을 받았나. false면 나머지는 그 전에 읽은 값
-  int16_t raw = 0;           // 서보 위치 [스텝]
-  float position = 0;        // 관절 각도 [rad]. 영점이 없으면 0
-  float load = 0;            // 부하 비율 (-1.0 ~ 1.0)
-  uint8_t voltageDv = 0;     // [0.1V]
-  uint8_t temperatureC = 0;  // [°C]
-  uint8_t status = 0;        // 서보 상태 비트 (sts_registers.h)
+struct JointState {
+  bool valid = false;  // 마지막 읽기에서 응답을 받았나. false면 servo는 그 전에 읽은 값
+  ServoState servo;    // 서보 고유 단위
+  float position = 0;  // 관절 각도 [rad]. 영점이 없으면 0
 };
 
 class Joint {
  public:
-  Joint(StsBus& bus, DeviceConfig& config) : bus_(bus), config_(config) {}
+  Joint(PositionServo& servo, DeviceConfig& config) : servo_(servo), config_(config) {}
 
   Joint(const Joint&) = delete;
   Joint& operator=(const Joint&) = delete;
 
-  // 설정을 읽고 서보의 모델과 토크 상태를 출력한다. 버스는 미리 begin해 둔다.
-  // ID가 없거나 틀리면 서보를 쓰지 않는다. 영점·한계가 없거나 틀리면 상태만 읽고 토크를 켜지 않는다.
-  // 구동할 수 있으면 true
+  // 설정 [joint]에서 영점·한계를 읽고 상태 읽기를 시작한다. 서보는 미리 준비해 둔다.
+  // 영점·한계가 없거나 틀리면 상태만 읽고 토크를 켜지 않는다. 구동할 수 있으면 true
   bool begin();
 
   // 지금 위치를 목표로 쓴 뒤 토크를 켠다. 이미 켜져 있으면 아무것도 하지 않는다
@@ -49,31 +44,29 @@ class Joint {
   // loop에서 계속 부른다. 제어 주기마다 상태를 읽고, 토크가 켜져 있으면 지령 위치를 쓴다
   void update(uint32_t nowMs);
 
-  bool hasServo() const { return hasServo_; }
+  bool started() const { return started_; }
   bool calibrated() const { return calibrated_; }
   bool torqueEnabled() const { return torque_; }
-  uint8_t id() const { return id_; }
-  const ServoState& state() const { return state_; }
+  const JointState& state() const { return state_; }
   float setpoint() const { return setpoint_; }  // 지령 위치 [rad]
 
  private:
-  bool loadConfig();
+  bool loadCalibration();
   bool readState();
-  bool writeTorque(uint8_t enable);
-  BusResult writeGoal();
-  float minPosition() const;
-  float maxPosition() const;
+  bool setTorque(bool enable);
+  ServoResult writeGoal();
+  float toPosition(int32_t steps) const;
 
-  StsBus& bus_;
+  PositionServo& servo_;
   DeviceConfig& config_;
-  bool hasServo_ = false;
+  bool started_ = false;
   bool calibrated_ = false;
   bool torque_ = false;
-  uint8_t id_ = 0;
-  uint16_t zero_ = 0;  // 0 rad인 서보 위치
-  uint16_t min_ = 0;
-  uint16_t max_ = 0;
-  ServoState state_;
+  int32_t zero_ = 0;  // 0 rad인 서보 위치 [스텝]
+  int32_t min_ = 0;
+  int32_t max_ = 0;
+  float radPerStep_ = 0;
+  JointState state_;
 
   // 보간: start_ → goal_ (durationMs_ 동안). setpoint_는 속도 제한을 거친 지령 위치
   float start_ = 0;

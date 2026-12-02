@@ -7,21 +7,12 @@
 
 #include <HardwareSerial.h>
 
+#include "position_servo.h"
 #include "sts_packet.h"
 
-enum class BusResult : uint8_t {
-  kOk = 0,
-  kTimeout,     // 응답 없음
-  kCorrupt,     // 깨진 응답만 받음 (체크섬·길이 오류)
-  kBadRequest,  // 인자가 틀려 보내지 않음
-  kCount,
-};
-
-const char* busResultName(BusResult result);
-
-// 서보의 응답 결과
+// 서보의 응답 결과 (결과 코드는 PositionServo와 같은 것을 쓴다)
 struct ServoReply {
-  BusResult result;
+  ServoResult result;
   uint8_t status;  // 응답의 상태 비트 (sts_registers.h). kOk일 때만 의미가 있다
 };
 
@@ -41,14 +32,14 @@ class StsBus {
   ServoReply write(uint8_t id, uint8_t address, const uint8_t* data, uint8_t length);
 
   // 결과별 누적 명령 수
-  uint32_t count(BusResult result) const { return counts_[size_t(result)]; }
+  uint32_t count(ServoResult result) const { return counts_[size_t(result)]; }
 
  private:
   void send();
   bool readByte(uint32_t deadlineUs, uint8_t& out);
   bool receiveFrame(uint32_t deadlineUs, bool& sawCorrupt);
   ServoReply receiveReply(uint8_t id, uint8_t length, uint8_t* data);
-  ServoReply record(BusResult result, uint8_t status = 0);
+  ServoReply record(ServoResult result, uint8_t status = 0);
 
   HardwareSerial& serial_;
   uint32_t byteTimeUs_ = 10;
@@ -61,5 +52,5 @@ class StsBus {
   size_t rxPos_ = 0;
   size_t rxSize_ = 0;
 
-  uint32_t counts_[size_t(BusResult::kCount)] = {};
+  uint32_t counts_[size_t(ServoResult::kCount)] = {};
 };
