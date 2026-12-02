@@ -57,7 +57,13 @@ void setup() {
 
 ### 배선
 
-서보 어댑터 보드가 UART의 TX·RX를 서보 신호선 하나로 합친다고 본다. 어댑터가 보낸 바이트를 RX로 되돌려 주는지(에코)는 상관없다. 에코가 오면 건너뛴다.
+서보 어댑터 보드가 UART의 TX·RX를 서보 신호선 하나로 합친다고 본다. 지금 쓰는 어댑터는 [Waveshare Bus Servo Adapter (A)](https://www.waveshare.com/wiki/Bus_Servo_Adapter_(A))이고, [회로도](https://files.waveshare.com/wiki/Bus-Servo-Adapter-(A)/Bus%20Servo%20Adapter%20(A)-Sch.pdf)로 확인한 동작은 아래와 같다 (배선은 [로봇팔 펌웨어 README](../../../arm/firmware/#배선)).
+
+- 호스트 TX가 0인 동안만 버퍼(74LVC1G126)가 신호선을 0으로 끌어내린다. 1은 풀업(10kΩ, 3.3V)이 만든다
+- 그동안 수신 버퍼(74LVC1G125)가 꺼져 호스트 RX는 1에 머문다. 그래서 **에코가 없다**
+- 논리 회로는 모두 3.3V다
+
+에코를 돌려주는 어댑터를 써도 되도록 드라이버는 에코를 건너뛴다. Bus Servo Adapter (A)에서는 이 처리가 쓰이지 않을 뿐 해는 없다.
 
 ### 응답 처리 순서
 

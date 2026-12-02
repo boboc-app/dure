@@ -4,13 +4,22 @@ ESP32-S3 N16R8용 PlatformIO(Arduino) 프로젝트. 지금은 WiFi에 접속해 
 
 ## 배선
 
-| ESP32-S3 | 서보 어댑터 보드 |
+서보 어댑터는 [Waveshare Bus Servo Adapter (A)](https://www.waveshare.com/wiki/Bus_Servo_Adapter_(A))다. ESP32를 어댑터의 UART 헤더에 잇는다.
+
+| ESP32-S3 | 어댑터 UART 헤더 |
 |---|---|
-| GPIO17 (UART1 TX) | RX |
-| GPIO18 (UART1 RX) | TX |
+| GPIO17 (UART1 TX) | TXD |
+| GPIO18 (UART1 RX) | RXD |
 | GND | GND |
 
-서보 전원은 어댑터 보드에 따로 넣는다. 핀은 `src/main.cpp`의 `kServoTxPin`·`kServoRxPin`이다.
+- **같은 이름끼리 잇는다** (TX→TXD, RX→RXD). 어댑터의 핀 이름이 호스트 기준이기 때문이다. 회로도에서 TXD는 버스 구동 회로의 입력, RXD는 수신 회로의 출력이고, Waveshare 문서도 "RX-RX, TX-TX"로 잇게 한다
+- **점퍼는 A**(UART 헤더)에 둔다. B는 어댑터의 USB(CH343)로 PC에서 서보를 다룰 때 쓴다
+- UART 헤더에는 전원 핀이 없다. ESP32 전원은 따로 넣고, **GND는 꼭 잇는다**
+- 어댑터의 논리 회로(3.3V)는 DC 입력이나 어댑터 USB에서 전원을 받는다. 어댑터 USB를 꽂지 않았다면 서보 전원을 넣어야 통신도 된다
+- DC 입력은 서보 커넥터로 그대로 나가므로 서보 전압에 맞춘다 (Waveshare 기준 9~12.6V, 5~8.4V도 된다)
+- 논리 레벨이 3.3V라 ESP32에 바로 이어도 된다
+
+핀은 `src/main.cpp`의 `kServoTxPin`·`kServoRxPin`이다.
 
 ## 설정 파일
 
@@ -55,7 +64,7 @@ pio device monitor       # 시리얼 출력 (115200)
 [joint] torque=off raw=2051 rad=0.002 load=0.00 temp=28 volt=12.1 status=0x00 | servo id=1 ok=120 timeout=0 corrupt=0 bad_request=0
 ```
 
-- `응답 없음 (timeout)`이면 배선(TX·RX가 엇갈렸는지), 서보 전원, `servo.id`를 본다
+- `응답 없음 (timeout)`이면 배선(같은 이름끼리 이었는지, 점퍼 A, GND), 서보 전원(어댑터 논리 회로도 여기서 전원을 받는다), `servo.id`를 본다
 - 모델 번호는 확인용이다. STS3215는 777이고, ST3215가 어떤 값을 보내는지는 보드에서 확인한다
 - `status`는 서보 상태 비트다 (bit0 전압, bit1 각도 센서, bit2 과열, bit3 과전류, bit5 과부하)
 

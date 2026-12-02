@@ -11,4 +11,5 @@
 
 ## 하드웨어
 
-ESP32-S3 N16R8 (GPIO35~37은 옥탈 PSRAM이 사용), Waveshare ST3215 × 6 (SO-101. Feetech STS 계열과 메모리 표가 같다).
+ESP32-S3 N16R8 (GPIO35~37은 옥탈 PSRAM이 사용), Waveshare ST3215 × 6 (SO-101. Feetech STS 계열과 메모리 표가 같다),
+Waveshare Bus Servo Adapter (A) (UART 헤더에 같은 이름끼리 연결, 점퍼 A).

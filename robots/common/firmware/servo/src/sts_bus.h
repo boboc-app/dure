@@ -1,8 +1,9 @@
 #pragma once
 
 // Feetech STS 시리즈 서보 버스. 반이중 UART 하나에 서보가 ID로 물린다. 패킷 형식은 sts_packet.h.
-// 서보 어댑터 보드가 UART의 TX·RX를 서보 신호선 하나로 합친다고 본다.
-// 어댑터가 보낸 바이트를 RX로 되돌려 주더라도(에코) 그 바이트는 건너뛴다.
+// 서보 어댑터 보드가 UART의 TX·RX를 서보 신호선 하나로 합친다고 본다 (Waveshare Bus Servo Adapter (A) 등).
+// 그 어댑터는 송신하는 동안 RX를 막아 에코가 없지만, 보낸 바이트를 RX로 되돌려 주는 어댑터를 써도
+// 되도록 에코는 건너뛴다.
 // 명령마다 서보의 응답을 받거나 시간이 다 될 때까지 막는다 (최대 약 1ms).
 
 #include <HardwareSerial.h>

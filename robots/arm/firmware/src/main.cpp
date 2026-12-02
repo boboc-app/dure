@@ -13,7 +13,7 @@
 
 namespace {
 
-// 서보 어댑터 보드 배선 (UART1)
+// Waveshare Bus Servo Adapter (A)의 UART 헤더(점퍼 A)에 같은 이름끼리 잇는다: TX→TXD, RX→RXD (UART1)
 constexpr int8_t kServoTxPin = 17;
 constexpr int8_t kServoRxPin = 18;
 constexpr uint32_t kServoBaud = 1000000;  // Feetech STS 계열 공장 기본값
