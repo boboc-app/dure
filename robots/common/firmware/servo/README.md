@@ -14,23 +14,27 @@ StsServo (Feetech STS 계열: STS3215, Waveshare ST3215 등)
 StsBus (반이중 UART, 패킷: sts_packet.h)
 ```
 
-관절은 `PositionServo`만 알고, 메모리 표·패킷 형식·통신 방식은 구현 안에 둔다. 위치는 서보 고유 단위(스텝)로 주고받고, 각도로 바꾸는 일은 관절이 `stepsPerTurn()`으로 한다. 그래서 해상도가 다른 서보로 바꿔도 관절 코드는 그대로다.
+관절의 제어 코드는 `PositionServo`만 쓰고, 메모리 표·패킷 형식·통신 방식은 구현 안에 둔다. 위치는 서보 고유 단위(스텝)로 주고받고, 각도로 바꾸는 일은 관절이 `stepsPerTurn()`으로 한다. 그래서 해상도가 다른 서보로 바꿔도 제어 코드는 그대로다.
+
+로봇팔 펌웨어에서는 관절(`Joint`)이 버스와 서보를 멤버로 갖고 서보와의 통신을 전담한다. `main`은 `Joint`만 안다.
 
 ## 쓰는 법
 
 로봇 펌웨어 프로젝트의 `platformio.ini`에 `lib_extra_dirs = ../../common/firmware`가 있으면 된다.
 
 ```cpp
-DeviceConfig config("/config.ini");
-StsBus servoBus(Serial1);
-StsServo servo(servoBus, config);  // 설정 [servo]의 id
-Joint joint(servo, config);        // PositionServo&로 받는다
+StsBus bus(Serial1);
+StsServo stsServo(bus, config);   // 설정 [servo]의 id
+PositionServo& servo = stsServo;  // 제어 코드는 이것만 쓴다
 
-void setup() {
-  servoBus.begin(1000000, rxPin, txPin);  // Feetech STS 계열 공장 기본 속도
-  if (servo.begin()) joint.begin();       // 설정을 읽고 서보를 확인해 출력한다
+bus.begin(1000000, rxPin, txPin);  // Feetech STS 계열 공장 기본 속도
+if (stsServo.begin()) {            // 설정을 읽고 서보를 확인해 출력한다
+  ServoState state;
+  if (servo.readState(state) == ServoResult::kOk) { /* state.position [스텝] ... */ }
 }
 ```
+
+로봇팔 펌웨어에서는 이 코드가 `Joint`의 생성자·`begin` 안에 있다 ([`joint.h`](../../../arm/firmware/src/joint.h)).
 
 `PositionServo`의 함수는 서보의 응답을 받거나 시간이 다 될 때까지 막는다 (STS는 최대 약 1ms). 결과는 `ServoResult`(`ok`, `timeout`, `corrupt`, `bad_request`)이고, STS의 결과별 누적 수는 `StsBus::count`로 본다.
 
@@ -85,7 +89,7 @@ void setup() {
 
 - **STS 계열과 메모리 표가 같은 모델**: 코드는 그대로 두고 보드에서 확인한다. 부팅 출력의 모델 번호, 1초마다 찍히는 `raw`·`volt`·`temp`가 그럴듯한지, 손으로 돌릴 때 `raw`가 0~4095 안에서 움직이는지 본다
 - **해상도·위치 범위만 다른 Feetech 모델**: `StsServo`의 `stepsPerTurn`·`minPosition`·`maxPosition`을 모델에 따라 바꾼다 (지금은 4096스텝 고정)
-- **메모리 표나 프로토콜이 다른 서보** (Feetech SCS 계열, Dynamixel 등): `PositionServo`를 구현하는 클래스를 이 라이브러리에 새로 만들고, 펌웨어 `main.cpp`에서 `StsServo` 대신 그것을 만든다. 관절 코드는 바꾸지 않는다. 구현할 것은 아래 여섯 가지다
+- **메모리 표나 프로토콜이 다른 서보** (Feetech SCS 계열, Dynamixel 등): `PositionServo`를 구현하는 클래스를 이 라이브러리에 새로 만들고, 로봇팔 펌웨어 `Joint`의 서보 멤버(`StsBus`, `StsServo`)를 그것으로 바꾼다. 고칠 곳은 그 멤버를 직접 쓰는 생성자·`begin`·`printStatus`뿐이고, 제어 코드는 바꾸지 않는다. 구현할 것은 아래 여섯 가지다
   - `stepsPerTurn`, `minPosition`, `maxPosition`: 위치 단위와 범위
   - `readState`: 위치 [스텝], 부하 비율, 전압 [V], 온도, 상태 비트
   - `setTorque`, `writeGoal`: 응답으로 적용을 확인한다. 범위 밖 목표는 보내지 않고 `bad_request`

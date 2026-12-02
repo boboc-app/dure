@@ -1,6 +1,6 @@
 // 로봇팔 노드 펌웨어.
 // 지금은 서보 1개를 시리얼 명령으로 구동해 확인하는 단계다. 제어 채널(네트워크)은 그다음에 다시 붙인다.
-// 명령은 kUsage, 서보 상태는 1초마다 시리얼로 출력한다.
+// 명령은 kUsage, 관절 상태는 1초마다 시리얼로 출력한다. 서보와의 통신은 Joint가 맡는다.
 
 #include <Arduino.h>
 #include <stdlib.h>
@@ -8,15 +8,8 @@
 
 #include "device_config.h"
 #include "joint.h"
-#include "sts_bus.h"
-#include "sts_servo.h"
 
 namespace {
-
-// Waveshare Bus Servo Adapter (A)의 UART 헤더(점퍼 A)에 같은 이름끼리 잇는다: TX→TXD, RX→RXD (UART1)
-constexpr int8_t kServoTxPin = 17;
-constexpr int8_t kServoRxPin = 18;
-constexpr uint32_t kServoBaud = 1000000;  // Feetech STS 계열 공장 기본값
 
 constexpr uint32_t kStatusIntervalMs = 1000;
 constexpr uint32_t kDefaultMoveMs = 1000;
@@ -26,10 +19,7 @@ constexpr size_t kMaxLineLength = 63;
 constexpr const char* kUsage = "[cmd] on | off | move <rad> [ms] | stop  (move 기본 1000ms, 최대 60000ms)";
 
 DeviceConfig config("/config.ini");
-// 서보 종류를 바꿀 때는 servo만 다른 PositionServo 구현으로 바꾼다
-StsBus servoBus(Serial1);
-StsServo servo(servoBus, config);
-Joint joint(servo, config);
+Joint joint(config);
 
 bool parseAngle(const char* text, float& out) {
   char* end = nullptr;
@@ -105,28 +95,6 @@ void pollSerial() {
   }
 }
 
-// 관절·서보 상태. 응답이 없으면 마지막으로 읽은 값 대신 '-'
-void printStatus() {
-  if (!joint.started()) return;
-  const JointState& st = joint.state();
-  Serial.printf("[joint] torque=%s", joint.torqueEnabled() ? "on" : "off");
-  if (joint.torqueEnabled()) Serial.printf(" set=%.3f", joint.setpoint());
-  if (st.valid) {
-    Serial.printf(" raw=%ld", long(st.servo.position));
-    if (joint.calibrated()) Serial.printf(" rad=%.3f", st.position);
-    Serial.printf(" load=%.2f temp=%d volt=%.1f status=0x%02x", st.servo.load, st.servo.temperatureC,
-                  st.servo.voltage, unsigned(st.servo.status));
-  } else {
-    Serial.print(" -");
-  }
-  Serial.printf(" | servo id=%u", servo.id());
-  for (size_t i = 0; i < size_t(ServoResult::kCount); ++i) {
-    const ServoResult r = ServoResult(i);
-    Serial.printf(" %s=%lu", servoResultName(r), servoBus.count(r));
-  }
-  Serial.println();
-}
-
 }  // namespace
 
 void setup() {
@@ -135,9 +103,7 @@ void setup() {
   Serial.begin(115200);
   Serial.println("\n[node] 로봇팔 노드 시작 (서보 1개, 시리얼 명령)");
 
-  servoBus.begin(kServoBaud, kServoRxPin, kServoTxPin);
-  // 서보 설정이 틀리면 관절을 시작하지 않는다 (명령은 이유를 출력하고 실패한다)
-  if (servo.begin()) joint.begin();
+  joint.begin();  // 실패해도 멈추지 않는다. 명령은 이유를 출력하고 실패한다
   Serial.println(kUsage);
 }
 
@@ -149,6 +115,6 @@ void loop() {
   const uint32_t now = millis();
   if (now - lastStatusMs >= kStatusIntervalMs) {
     lastStatusMs = now;
-    printStatus();
+    joint.printStatus();
   }
 }

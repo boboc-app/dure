@@ -5,6 +5,11 @@
 
 namespace {
 
+// 서보 버스: Waveshare Bus Servo Adapter (A)의 UART 헤더(점퍼 A)에 같은 이름끼리 잇는다. TX→TXD, RX→RXD
+constexpr int8_t kServoTxPin = 17;
+constexpr int8_t kServoRxPin = 18;
+constexpr uint32_t kServoBaud = 1000000;  // Feetech STS 계열 공장 기본값
+
 constexpr uint32_t kControlPeriodMs = 10;
 // 지령 위치가 바뀌는 최대 속도. 어떤 명령이 와도 이보다 빨리 움직이지 않는다 (임시값)
 constexpr float kMaxSpeedRadPerS = 3.0f;
@@ -12,7 +17,13 @@ constexpr float kMaxStepRad = kMaxSpeedRadPerS * kControlPeriodMs / 1000.0f;
 
 }  // namespace
 
+Joint::Joint(DeviceConfig& config)
+    : config_(config), bus_(Serial1), stsServo_(bus_, config), servo_(stsServo_) {}
+
 bool Joint::begin() {
+  bus_.begin(kServoBaud, kServoRxPin, kServoTxPin);
+  if (!stsServo_.begin()) return false;  // 서보 설정이 틀리다. 이유는 StsServo가 출력한다
+
   radPerStep_ = 2.0f * float(M_PI) / float(servo_.stepsPerTurn());
   started_ = true;
   calibrated_ = loadCalibration();
@@ -116,6 +127,28 @@ void Joint::update(uint32_t nowMs) {
   const float desired = start_ + (goal_ - start_) * progress;
   setpoint_ += constrain(desired - setpoint_, -kMaxStepRad, kMaxStepRad);
   writeGoal();  // 실패는 서보 쪽 통계에 남는다. 다음 주기에 다시 쓴다
+}
+
+// 응답이 없으면 마지막으로 읽은 값 대신 '-'
+void Joint::printStatus() const {
+  if (!started_) return;
+  Serial.printf("[joint] torque=%s", torque_ ? "on" : "off");
+  if (torque_) Serial.printf(" set=%.3f", setpoint_);
+  if (state_.valid) {
+    const ServoState& servo = state_.servo;
+    Serial.printf(" raw=%ld", long(servo.position));
+    if (calibrated_) Serial.printf(" rad=%.3f", state_.position);
+    Serial.printf(" load=%.2f temp=%d volt=%.1f status=0x%02x", servo.load, servo.temperatureC, servo.voltage,
+                  unsigned(servo.status));
+  } else {
+    Serial.print(" -");
+  }
+  Serial.printf(" | servo id=%u", stsServo_.id());
+  for (size_t i = 0; i < size_t(ServoResult::kCount); ++i) {
+    const ServoResult r = ServoResult(i);
+    Serial.printf(" %s=%lu", servoResultName(r), bus_.count(r));
+  }
+  Serial.println();
 }
 
 // 서보 상태를 읽는다. 응답이 없으면 false이고 state_.valid가 false가 된다

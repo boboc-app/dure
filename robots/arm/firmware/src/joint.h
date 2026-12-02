@@ -1,9 +1,10 @@
 #pragma once
 
 // 관절 하나를 서보 하나로 구동한다. 팔 전체로 넓히기 전에 서보 1개로 구동을 확인하는 단계다.
-// 서보는 PositionServo 인터페이스로만 다루므로 서보 종류와 무관하다.
+// 서보 버스와 서보는 Joint가 갖고, 서보와의 통신은 Joint만 한다 (main은 Joint만 안다).
 //
-// - 설정 파일 [joint]의 영점·한계(서보 위치 [스텝])를 쓴다
+// - 서보는 Feetech STS 계열(StsServo)이고 UART1 버스에 물린다 (배선은 joint.cpp)
+// - 설정 파일 [servo]의 ID, [joint]의 영점·한계(서보 위치 [스텝])를 쓴다
 // - 관절 각도 [rad] = (서보 위치 - 영점) × 2π / 서보의 한 바퀴 스텝 수
 // - 목표가 오면 지금 지령 위치에서 목표까지 정해진 시간 동안 선형 보간한다
 // - 어떤 목표든 한계로 클램프하고, 지령 위치가 바뀌는 속도를 제한한다
@@ -12,6 +13,8 @@
 
 #include "device_config.h"
 #include "position_servo.h"
+#include "sts_bus.h"
+#include "sts_servo.h"
 
 struct JointState {
   bool valid = false;  // 마지막 읽기에서 응답을 받았나. false면 servo는 그 전에 읽은 값
@@ -21,13 +24,14 @@ struct JointState {
 
 class Joint {
  public:
-  Joint(PositionServo& servo, DeviceConfig& config) : servo_(servo), config_(config) {}
+  explicit Joint(DeviceConfig& config);
 
   Joint(const Joint&) = delete;
   Joint& operator=(const Joint&) = delete;
 
-  // 설정 [joint]에서 영점·한계를 읽고 상태 읽기를 시작한다. 서보는 미리 준비해 둔다.
-  // 영점·한계가 없거나 틀리면 상태만 읽고 토크를 켜지 않는다. 구동할 수 있으면 true
+  // 서보 버스를 열고 서보를 확인한 뒤(모델 번호·토크 상태 출력), 영점·한계를 읽는다.
+  // 서보 설정이 틀리면 시작하지 않는다. 영점·한계가 없거나 틀리면 상태만 읽고 토크를 켜지 않는다.
+  // 구동할 수 있으면 true
   bool begin();
 
   // 지금 위치를 목표로 쓴 뒤 토크를 켠다. 이미 켜져 있으면 아무것도 하지 않는다
@@ -42,6 +46,9 @@ class Joint {
   // loop에서 계속 부른다. 제어 주기마다 상태를 읽고, 토크가 켜져 있으면 지령 위치를 쓴다
   void update(uint32_t nowMs);
 
+  // 관절·서보 상태와 서보 통신 결과별 누적 수를 한 줄로 출력한다. 시작하지 않았으면 출력하지 않는다
+  void printStatus() const;
+
   bool started() const { return started_; }
   bool calibrated() const { return calibrated_; }
   bool torqueEnabled() const { return torque_; }
@@ -55,8 +62,14 @@ class Joint {
   ServoResult writeGoal();
   float toPosition(int32_t steps) const;
 
-  PositionServo& servo_;
   DeviceConfig& config_;
+
+  // 서보. 종류를 바꿀 때 고칠 곳은 이 멤버들과, 이들을 직접 쓰는 생성자·begin·printStatus뿐이다.
+  // 제어 코드는 servo_(PositionServo 인터페이스)로만 서보를 다룬다
+  StsBus bus_;
+  StsServo stsServo_;
+  PositionServo& servo_;
+
   bool started_ = false;
   bool calibrated_ = false;
   bool torque_ = false;
