@@ -2,6 +2,7 @@
 
 // 제어 채널: 노드 UDP 프로토콜(protocol/node-udp)로 제어 서버와 주고받는다.
 // 설정 파일의 [node]·[control] 섹션을 쓴다. 받은 데이터그램을 검사·디코딩해 유효한 패킷만 넘긴다.
+// WiFi 연결(WifiLink)은 이 채널이 갖고 관리한다. 쓰는 쪽은 ControlChannel만 안다.
 
 #include <IPAddress.h>
 
@@ -17,7 +18,7 @@ struct RxPacket {
 
 class ControlChannel {
  public:
-  ControlChannel(WifiLink& wifi, const DeviceConfig& config) : wifi_(wifi), config_(config) {}
+  explicit ControlChannel(DeviceConfig& config) : config_(config), wifi_(config) {}
   ~ControlChannel();
 
   // 복사하면 두 객체가 같은 소켓을 쥐고 각자 닫게 된다
@@ -39,8 +40,8 @@ class ControlChannel {
  private:
   void closeSocket();
 
-  WifiLink& wifi_;
   const DeviceConfig& config_;
+  WifiLink wifi_;
   int fd_ = -1;
   uint32_t robotId_ = 0;
   uint8_t buf_[kMaxDatagramSize + 1];  // +1: 최대 길이를 넘는 데이터그램을 알아보기 위함

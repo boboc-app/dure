@@ -16,12 +16,11 @@ custom_nanopb_protos =
 
 `node.pb.h`는 이 라이브러리가 아니라 프로젝트 쪽에서 nanopb로 생성한다. 그래서 `custom_nanopb_protos`가 없으면 빌드가 실패한다.
 
-`main`은 쓰는 채널만 init한다. WiFi는 처음 쓰는 채널이 시작시키고, 이후 연결 유지는 WiFi 이벤트와 타이머가 맡는다.
+`main`은 `ControlChannel`만 안다. WiFi 연결(`WifiLink`)은 `ControlChannel`이 갖고 시작시키며, 이후 연결 유지는 WiFi 이벤트와 타이머가 맡는다.
 
 ```cpp
 DeviceConfig config("/config.ini");
-WifiLink wifi(config);
-ControlChannel control(wifi, config);
+ControlChannel control(config);  // WiFi 연결은 ControlChannel 안에 있다
 
 void setup() {
   control.begin();  // 설정 읽기 → WiFi 시작(처음 한 번) → 소켓 열기. 연결은 기다리지 않는다
@@ -47,7 +46,7 @@ void loop() {
 | 파일 | 하는 일 |
 |---|---|
 | `wifi_link` | `WifiLink`: STA 접속, 모뎀 절전 끄기, 연결 상태 추적. 끊긴 채 10초 동안 진전이 없으면 직접 재접속 |
-| `control_channel` | `ControlChannel`: UDP 소켓을 열고, 받은 데이터그램 중 유효한 패킷만 넘긴다 |
+| `control_channel` | `ControlChannel`: WiFi 연결(`WifiLink`)을 갖고, UDP 소켓을 열어 받은 데이터그램 중 유효한 패킷만 넘긴다 |
 | `node_packet` | 데이터그램 해석. 아두이노에 의존하지 않는다 |
 
 ## 수신 처리 순서
