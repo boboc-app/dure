@@ -10,10 +10,6 @@ constexpr uint32_t kControlPeriodMs = 10;
 constexpr float kMaxSpeedRadPerS = 3.0f;
 constexpr float kMaxStepRad = kMaxSpeedRadPerS * kControlPeriodMs / 1000.0f;
 
-constexpr AckResult kOk = dure_node_v1_AckResult_ACK_RESULT_OK;
-constexpr AckResult kRejected = dure_node_v1_AckResult_ACK_RESULT_REJECTED;
-constexpr AckResult kInvalid = dure_node_v1_AckResult_ACK_RESULT_INVALID;
-
 }  // namespace
 
 bool Joint::begin() {
@@ -44,13 +40,20 @@ bool Joint::loadCalibration() {
   return true;
 }
 
-AckResult Joint::torqueOn() {
-  if (!calibrated_) return kRejected;
-  if (torque_) return kOk;
+bool Joint::torqueOn() {
+  if (!started_) {
+    Serial.println("[joint] 토크를 켜지 않았다: 서보 설정이 없다");
+    return false;
+  }
+  if (!calibrated_) {
+    Serial.println("[joint] 토크를 켜지 않았다: 영점·한계가 없다");
+    return false;
+  }
+  if (torque_) return true;
 
   if (!readState()) {
     Serial.println("[joint] 토크를 켜지 않았다: 서보 위치를 읽지 못했다");
-    return kRejected;
+    return false;
   }
   setpoint_ = state_.position;
   hold();
@@ -59,32 +62,41 @@ AckResult Joint::torqueOn() {
   const ServoResult goal = writeGoal();
   if (goal != ServoResult::kOk) {
     Serial.printf("[joint] 토크를 켜지 않았다: 목표 쓰기 실패 (%s)\n", servoResultName(goal));
-    return kRejected;
+    return false;
   }
   if (!setTorque(true)) {
     setTorque(false);  // 토크 켜기가 적용됐는데 응답만 잃었을 수 있다
-    return kRejected;
+    return false;
   }
   torque_ = true;
-  return kOk;
+  return true;
 }
 
-AckResult Joint::torqueOff() {
-  if (!started_) return kRejected;
+bool Joint::torqueOff() {
+  if (!started_) {
+    Serial.println("[joint] 토크를 끄지 않았다: 서보 설정이 없다");
+    return false;
+  }
   // 이미 꺼져 있다고 알고 있어도 보낸다. 재부팅 전에 켠 토크가 서보에 남아 있을 수 있다
   torque_ = false;
-  return setTorque(false) ? kOk : kRejected;
+  return setTorque(false);
 }
 
-AckResult Joint::setTarget(const float* targets, size_t count, uint32_t durationMs, uint32_t nowMs) {
-  if (count != 1 || !isfinite(targets[0])) return kInvalid;
-  if (!torque_) return kRejected;
+bool Joint::setTarget(float target, uint32_t durationMs, uint32_t nowMs) {
+  if (!isfinite(target)) {
+    Serial.println("[joint] 움직이지 않았다: 목표가 유한한 수가 아니다");
+    return false;
+  }
+  if (!torque_) {
+    Serial.println("[joint] 움직이지 않았다: 토크가 꺼져 있다");
+    return false;
+  }
 
   start_ = setpoint_;
-  goal_ = constrain(targets[0], toPosition(min_), toPosition(max_));
+  goal_ = constrain(target, toPosition(min_), toPosition(max_));
   startMs_ = nowMs;
   durationMs_ = durationMs;
-  return kOk;
+  return true;
 }
 
 void Joint::hold() {

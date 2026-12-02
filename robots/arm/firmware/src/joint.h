@@ -5,15 +5,13 @@
 //
 // - 설정 파일 [joint]의 영점·한계(서보 위치 [스텝])를 쓴다
 // - 관절 각도 [rad] = (서보 위치 - 영점) × 2π / 서보의 한 바퀴 스텝 수
-// - 목표가 오면 지금 지령 위치에서 목표까지 duration_ms 동안 선형 보간한다 (MoveTo·StreamSetpoint 공통)
+// - 목표가 오면 지금 지령 위치에서 목표까지 정해진 시간 동안 선형 보간한다
 // - 어떤 목표든 한계로 클램프하고, 지령 위치가 바뀌는 속도를 제한한다
 // - 토크는 명령으로만 켜고 끈다. 부팅 때는 서보의 토크 상태를 건드리지 않는다
+// 명령이 실패하면 이유를 시리얼로 출력하고 false를 돌려준다.
 
 #include "device_config.h"
-#include "node.pb.h"
 #include "position_servo.h"
-
-using AckResult = dure_node_v1_AckResult;
 
 struct JointState {
   bool valid = false;  // 마지막 읽기에서 응답을 받았나. false면 servo는 그 전에 읽은 값
@@ -33,11 +31,11 @@ class Joint {
   bool begin();
 
   // 지금 위치를 목표로 쓴 뒤 토크를 켠다. 이미 켜져 있으면 아무것도 하지 않는다
-  AckResult torqueOn();
-  // 토크를 끈다. 서보가 응답하지 않으면 REJECTED지만, 어느 쪽이든 지령 위치는 더 쓰지 않는다
-  AckResult torqueOff();
-  // 목표 [rad]로 보간을 시작한다 (targets는 1개). 진행 중인 보간은 대체한다
-  AckResult setTarget(const float* targets, size_t count, uint32_t durationMs, uint32_t nowMs);
+  bool torqueOn();
+  // 토크를 끈다. 서보가 응답하지 않으면 false지만, 어느 쪽이든 지령 위치는 더 쓰지 않는다
+  bool torqueOff();
+  // 목표 각도 [rad]로 durationMs 동안 보간한다. 진행 중인 보간은 대체한다
+  bool setTarget(float target, uint32_t durationMs, uint32_t nowMs);
   // 지금 지령 위치에서 멈춘다
   void hold();
 
