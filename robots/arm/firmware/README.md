@@ -111,6 +111,6 @@ pio device monitor       # 시리얼 출력·명령 입력 (115200)
 
 ## 아직 하지 않은 것
 
-- 제어 채널 다시 붙이기: WiFi 접속과 노드 UDP 수신([`network`](../../common/firmware/network/) 라이브러리), MoveTo·StreamSetpoint·Command·EStop 처리. 앞서 만든 처리(cmd_id 재전송 걸러내기, 비상정지 고정)는 커밋 `f432b0b`의 `main.cpp`에 있다
+- 제어 채널 다시 붙이기: WiFi 접속과 노드 UDP 수신([`network`](../../common/firmware/network/) 라이브러리), MoveTo·StreamSetpoint·Command·EStop 처리. 앞서 만든 처리(cmd_id 재전송 걸러내기, 비상정지 고정)는 [PR #3](https://github.com/boboc-app/dure/pull/3)의 커밋 [`f432b0b`의 `main.cpp`](https://github.com/boboc-app/dure/blob/f432b0bf5883dac744eff4de42c9520e18a135d5/robots/arm/firmware/src/main.cpp)에 있다 (스쿼시 병합이라 `main` 이력에는 없다)
 - 안전 상태(IDLE/ACTIVE/TIMEOUT/ESTOP/FAULT)와 명령 타임아웃, State·Ack 송신
 - 팔 전체(관절 6개) 구동. 관절들이 버스 하나를 나눠 쓰므로 버스와 서보는 팔(`Arm` 등)이 갖고, `main`은 그것만 알게 한다. 서보 버스의 sync read/write도 이때 넣는다
