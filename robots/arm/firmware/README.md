@@ -8,8 +8,8 @@ ESP32-S3 N16R8용 PlatformIO(Arduino) 프로젝트. 지금은 **서보 1개**를
 
 | ESP32-S3 | 어댑터 UART 헤더 |
 |---|---|
-| GPIO17 (UART1 TX) | TXD |
-| GPIO18 (UART1 RX) | RXD |
+| GPIO20 (UART1 TX) | TXD |
+| GPIO19 (UART1 RX) | RXD |
 | GND | GND |
 
 - **같은 이름끼리 잇는다** (TX→TXD, RX→RXD). 어댑터의 핀 이름이 호스트 기준이기 때문이다. 회로도에서 TXD는 버스 구동 회로의 입력, RXD는 수신 회로의 출력이고, Waveshare 문서도 "RX-RX, TX-TX"로 잇게 한다
@@ -18,6 +18,7 @@ ESP32-S3 N16R8용 PlatformIO(Arduino) 프로젝트. 지금은 **서보 1개**를
 - 어댑터의 논리 회로(3.3V)는 DC 입력이나 어댑터 USB에서 전원을 받는다. 어댑터 USB를 꽂지 않았다면 서보 전원을 넣어야 통신도 된다
 - DC 입력은 서보 커넥터로 그대로 나가므로 서보 전압에 맞춘다 (Waveshare 기준 9~12.6V, 5~8.4V도 된다)
 - 논리 레벨이 3.3V라 ESP32에 바로 이어도 된다
+- GPIO19·20은 네이티브 USB(D-·D+) 핀이다. 펌웨어가 UART로 잡으면 네이티브 USB가 꺼지므로, 서보 버스를 이은 채로는 네이티브 USB 포트를 쓰지 않는다 (업로드·시리얼은 UART 포트로)
 
 핀은 `src/service/joint.cpp`의 `kServoTxPin`·`kServoRxPin`이다.
 
