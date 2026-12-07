@@ -1,6 +1,6 @@
 #pragma once
 
-// 로봇팔 노드의 서보 버스 배선. 관절(Joint)과 서보 ID 설정(ServoSetup)이 같이 쓴다.
+// 로봇팔 노드의 서보 버스 배선. 버스를 여는 팔(Arm)과 서보 ID 설정(ServoSetup)이 같이 쓴다.
 // Waveshare Bus Servo Adapter (A)의 UART 헤더(점퍼 A)에 같은 이름끼리 잇는다. TX→TXD, RX→RXD
 
 #include <HardwareSerial.h>

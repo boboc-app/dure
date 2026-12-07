@@ -3,28 +3,25 @@
 #include <Arduino.h>
 #include <math.h>
 
-#include "service/servo_bus_wiring.h"
-
 namespace {
 
-constexpr uint32_t kControlPeriodMs = 10;
 // 지령 위치가 바뀌는 최대 속도. 어떤 명령이 와도 이보다 빨리 움직이지 않는다 (임시값)
 constexpr float kMaxSpeedRadPerS = 3.0f;
-constexpr float kMaxStepRad = kMaxSpeedRadPerS * kControlPeriodMs / 1000.0f;
 
 }  // namespace
 
-Joint::Joint(DeviceConfig& config)
-    : config_(config), bus_(servoSerial()), stsServo_(bus_, config), servo_(stsServo_) {}
+Joint::Joint(StsBus& bus, DeviceConfig& config, const char* name)
+    : config_(config), name_(name), stsServo_(bus, config, name), servo_(stsServo_) {}
 
 bool Joint::begin() {
-  bus_.begin(kServoBaud, kServoRxPin, kServoTxPin);
   if (!stsServo_.begin()) return false;  // 서보 설정이 틀리다. 이유는 StsServo가 출력한다
 
   radPerStep_ = 2.0f * float(M_PI) / float(servo_.stepsPerTurn());
   started_ = true;
   calibrated_ = loadCalibration();
-  if (!calibrated_) Serial.println("[joint] 영점·한계가 없어 토크를 켜지 않는다. 손으로 돌려 raw 값을 보고 채운다");
+  if (!calibrated_) {
+    Serial.printf("[%s] 영점·한계가 없어 토크를 켜지 않는다. 손으로 돌려 raw 값을 보고 채운다\n", name_);
+  }
   return calibrated_;
 }
 
@@ -36,10 +33,11 @@ bool Joint::loadCalibration() {
   uint32_t max = 0;
   const long lo = long(servo_.minPosition());
   const long hi = long(servo_.maxPosition());
-  if (!config_.getUint("joint", "zero", zero) || !config_.getUint("joint", "min", min) ||
-      !config_.getUint("joint", "max", max) || long(min) < lo || long(max) > hi || min >= max || zero < min ||
+  if (!config_.getUint(name_, "zero", zero) || !config_.getUint(name_, "min", min) ||
+      !config_.getUint(name_, "max", max) || long(min) < lo || long(max) > hi || min >= max || zero < min ||
       zero > max) {
-    Serial.printf("[joint] 설정 joint.zero·min·max: %ld~%ld 정수이고 min ≤ zero ≤ max, min < max여야 한다\n", lo, hi);
+    Serial.printf("[%s] 설정 %s.zero·min·max: %ld~%ld 정수이고 min ≤ zero ≤ max, min < max여야 한다\n", name_,
+                  name_, lo, hi);
     return false;
   }
   zero_ = int32_t(zero);
@@ -50,17 +48,17 @@ bool Joint::loadCalibration() {
 
 bool Joint::torqueOn() {
   if (!started_) {
-    Serial.println("[joint] 토크를 켜지 않았다: 서보 설정이 없다");
+    Serial.printf("[%s] 토크를 켜지 않았다: 서보 설정이 없다\n", name_);
     return false;
   }
   if (!calibrated_) {
-    Serial.println("[joint] 토크를 켜지 않았다: 영점·한계가 없다");
+    Serial.printf("[%s] 토크를 켜지 않았다: 영점·한계가 없다\n", name_);
     return false;
   }
   if (torque_) return true;
 
   if (!readState()) {
-    Serial.println("[joint] 토크를 켜지 않았다: 서보 위치를 읽지 못했다");
+    Serial.printf("[%s] 토크를 켜지 않았다: 서보 위치를 읽지 못했다\n", name_);
     return false;
   }
   setpoint_ = state_.position;
@@ -69,7 +67,7 @@ bool Joint::torqueOn() {
   // 서보에 남은 이전 목표로 튀지 않도록, 지금 위치를 목표로 쓴 것을 확인한 뒤 토크를 켠다
   const ServoResult goal = writeGoal();
   if (goal != ServoResult::kOk) {
-    Serial.printf("[joint] 토크를 켜지 않았다: 목표 쓰기 실패 (%s)\n", servoResultName(goal));
+    Serial.printf("[%s] 토크를 켜지 않았다: 목표 쓰기 실패 (%s)\n", name_, servoResultName(goal));
     return false;
   }
   if (!setTorque(true)) {
@@ -82,7 +80,7 @@ bool Joint::torqueOn() {
 
 bool Joint::torqueOff() {
   if (!started_) {
-    Serial.println("[joint] 토크를 끄지 않았다: 서보 설정이 없다");
+    Serial.printf("[%s] 토크를 끄지 않았다: 서보 설정이 없다\n", name_);
     return false;
   }
   // 이미 꺼져 있다고 알고 있어도 보낸다. 재부팅 전에 켠 토크가 서보에 남아 있을 수 있다
@@ -92,11 +90,11 @@ bool Joint::torqueOff() {
 
 bool Joint::setTarget(float target, uint32_t durationMs, uint32_t nowMs) {
   if (!isfinite(target)) {
-    Serial.println("[joint] 움직이지 않았다: 목표가 유한한 수가 아니다");
+    Serial.printf("[%s] 움직이지 않았다: 목표가 유한한 수가 아니다\n", name_);
     return false;
   }
   if (!torque_) {
-    Serial.println("[joint] 움직이지 않았다: 토크가 꺼져 있다");
+    Serial.printf("[%s] 움직이지 않았다: 토크가 꺼져 있다\n", name_);
     return false;
   }
 
@@ -112,9 +110,8 @@ void Joint::hold() {
   durationMs_ = 0;
 }
 
-void Joint::update(uint32_t nowMs) {
-  if (!started_ || nowMs - lastTickMs_ < kControlPeriodMs) return;
-  lastTickMs_ = nowMs;
+void Joint::update(uint32_t nowMs, uint32_t periodMs) {
+  if (!started_) return;
 
   readState();
   if (!torque_) return;  // 토크가 꺼진 서보에 목표를 쓰지 않는다
@@ -122,14 +119,15 @@ void Joint::update(uint32_t nowMs) {
   const uint32_t elapsed = nowMs - startMs_;
   const float progress = elapsed >= durationMs_ ? 1.0f : float(elapsed) / float(durationMs_);
   const float desired = start_ + (goal_ - start_) * progress;
-  setpoint_ += constrain(desired - setpoint_, -kMaxStepRad, kMaxStepRad);
+  const float maxStep = kMaxSpeedRadPerS * float(periodMs) / 1000.0f;  // 한 주기에 옮길 수 있는 지령 위치
+  setpoint_ += constrain(desired - setpoint_, -maxStep, maxStep);
   writeGoal();  // 실패는 서보 쪽 통계에 남는다. 다음 주기에 다시 쓴다
 }
 
 // 응답이 없으면 마지막으로 읽은 값 대신 '-'
 void Joint::printStatus() const {
   if (!started_) return;
-  Serial.printf("[joint] torque=%s", torque_ ? "on" : "off");
+  Serial.printf("[%s] torque=%s", name_, torque_ ? "on" : "off");
   if (torque_) Serial.printf(" set=%.3f", setpoint_);
   if (state_.valid) {
     const ServoState& servo = state_.servo;
@@ -140,12 +138,7 @@ void Joint::printStatus() const {
   } else {
     Serial.print(" -");
   }
-  Serial.printf(" | servo id=%u", stsServo_.id());
-  for (size_t i = 0; i < size_t(ServoResult::kCount); ++i) {
-    const ServoResult r = ServoResult(i);
-    Serial.printf(" %s=%lu", servoResultName(r), bus_.count(r));
-  }
-  Serial.println();
+  Serial.printf(" | servo id=%u\n", stsServo_.id());
 }
 
 // 서보 상태를 읽는다. 응답이 없으면 false이고 state_.valid가 false가 된다
@@ -158,7 +151,7 @@ bool Joint::readState() {
 bool Joint::setTorque(bool enable) {
   const ServoResult result = servo_.setTorque(enable);
   if (result == ServoResult::kOk) return true;
-  Serial.printf("[joint] 토크 %s 실패 (%s)\n", enable ? "켜기" : "끄기", servoResultName(result));
+  Serial.printf("[%s] 토크 %s 실패 (%s)\n", name_, enable ? "켜기" : "끄기", servoResultName(result));
   return false;
 }
 

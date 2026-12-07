@@ -1,15 +1,15 @@
 #pragma once
 
-// 관절 하나를 서보 하나로 구동한다. 팔 전체로 넓히기 전에 서보 1개로 구동을 확인하는 단계다.
-// 서보 버스와 서보는 Joint가 갖고, 서보와의 통신은 Joint만 한다 (main은 Joint만 안다).
+// 관절 하나를 서보 하나로 구동한다. 팔(Arm)이 관절을 여러 개 갖고, main은 Arm만 안다.
+// 서보는 Joint가 갖고, 그 서보와의 통신은 Joint만 한다. 관절들이 나눠 쓰는 서보 버스는 Arm이 만들어 넘긴다.
 //
-// - 서보는 Feetech STS 계열(StsServo)이고 UART1 버스에 물린다 (배선은 servo_bus_wiring.h)
-// - 설정 파일 [servo]의 ID, [joint]의 영점·한계(서보 위치 [스텝])를 쓴다
+// - 서보는 Feetech STS 계열(StsServo)이다
+// - 설정 파일에서 자기 섹션(예: [joint1])의 servo_id, 영점·한계(서보 위치 [스텝])를 쓴다
 // - 관절 각도 [rad] = (서보 위치 - 영점) × 2π / 서보의 한 바퀴 스텝 수
 // - 목표가 오면 지금 지령 위치에서 목표까지 정해진 시간 동안 선형 보간한다
 // - 어떤 목표든 한계로 클램프하고, 지령 위치가 바뀌는 속도를 제한한다
 // - 토크는 명령으로만 켜고 끈다. 부팅 때는 서보의 토크 상태를 건드리지 않는다
-// 명령이 실패하면 이유를 시리얼로 출력하고 false를 돌려준다.
+// 명령이 실패하면 이유를 시리얼로 출력하고 false를 돌려준다. 출력에는 관절 이름을 붙인다 ([joint1] ...).
 
 #include "device_config.h"
 #include "driver/position_servo.h"
@@ -24,12 +24,14 @@ struct JointState {
 
 class Joint {
  public:
-  explicit Joint(DeviceConfig& config);
+  // name은 설정 파일의 섹션 이름이자 출력에 붙는 이름이다 (예: "joint1"). 문자열은 Joint보다 오래 남아야 한다.
+  // bus는 begin 전에 열어 둔다
+  Joint(StsBus& bus, DeviceConfig& config, const char* name);
 
   Joint(const Joint&) = delete;
   Joint& operator=(const Joint&) = delete;
 
-  // 서보 버스를 열고 서보를 확인한 뒤(모델 번호·토크 상태 출력), 영점·한계를 읽는다.
+  // 서보를 확인한 뒤(모델 번호·토크 상태 출력), 영점·한계를 읽는다.
   // 서보 설정이 틀리면 시작하지 않는다. 영점·한계가 없거나 틀리면 상태만 읽고 토크를 켜지 않는다.
   // 구동할 수 있으면 true
   bool begin();
@@ -43,17 +45,20 @@ class Joint {
   // 지금 지령 위치에서 멈춘다
   void hold();
 
-  // loop에서 계속 부른다. 제어 주기마다 상태를 읽고, 토크가 켜져 있으면 지령 위치를 쓴다
-  void update(uint32_t nowMs);
+  // 제어 주기(periodMs)마다 Arm이 부른다. 상태를 읽고, 토크가 켜져 있으면 지령 위치를 쓴다
+  void update(uint32_t nowMs, uint32_t periodMs);
 
-  // 관절·서보 상태와 서보 통신 결과별 누적 수를 한 줄로 출력한다. 시작하지 않았으면 출력하지 않는다
+  // 관절·서보 상태를 한 줄로 출력한다. 시작하지 않았으면 출력하지 않는다
   void printStatus() const;
 
+  const char* name() const { return name_; }
   bool started() const { return started_; }
   bool calibrated() const { return calibrated_; }
   bool torqueEnabled() const { return torque_; }
   const JointState& state() const { return state_; }
   float setpoint() const { return setpoint_; }  // 지령 위치 [rad]
+  // 버스에서 이 관절의 서보를 가리키는 번호. 시작한 뒤에만 의미가 있다. 관절끼리 겹치면 안 된다
+  uint32_t servoId() const { return stsServo_.id(); }
 
  private:
   bool loadCalibration();
@@ -63,10 +68,10 @@ class Joint {
   float toPosition(int32_t steps) const;
 
   DeviceConfig& config_;
+  const char* name_;
 
-  // 서보. 종류를 바꿀 때 고칠 곳은 이 멤버들과, 이들을 직접 쓰는 생성자·begin·printStatus뿐이다.
-  // 제어 코드는 servo_(PositionServo 인터페이스)로만 서보를 다룬다
-  StsBus bus_;
+  // 서보. 종류를 바꿀 때 고칠 곳은 이 멤버들과, 이들을 직접 쓰는 생성자·begin·printStatus·servoId뿐이다
+  // (버스는 Arm에 있다). 제어 코드는 servo_(PositionServo 인터페이스)로만 서보를 다룬다
   StsServo stsServo_;
   PositionServo& servo_;
 
@@ -85,5 +90,4 @@ class Joint {
   float setpoint_ = 0;
   uint32_t startMs_ = 0;
   uint32_t durationMs_ = 0;
-  uint32_t lastTickMs_ = 0;
 };

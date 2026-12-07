@@ -1,7 +1,7 @@
 // 로봇팔 노드 펌웨어.
-// 지금은 서보 1개를 시리얼 명령으로 구동해 확인하는 단계다. 제어 채널(네트워크)은 그다음에 다시 붙인다.
-// 명령은 kUsage, 관절 상태는 1초마다 시리얼로 출력한다. 서보와의 통신은 Joint가 맡는다.
-// `demo`는 정해 둔 각도들을 차례로 지나며 서보를 돌리는 회전 예제다 (kDemoSteps).
+// 지금은 관절(서보) 여러 개를 시리얼 명령으로 구동해 확인하는 단계다. 제어 채널(네트워크)은 그다음에 다시 붙인다.
+// 명령은 kUsage, 관절 상태는 1초마다 시리얼로 출력한다. 관절과 서보는 Arm이 맡는다 (main은 Arm만 안다).
+// `demo`는 정해 둔 각도들을 차례로 지나며 첫 관절의 서보를 돌리는 회전 예제다 (kDemoSteps).
 // 서보 ID 설정은 별도 펌웨어다 (src/setup/main.cpp, env servo-setup).
 
 #include <Arduino.h>
@@ -10,7 +10,7 @@
 
 #include "console/serial_console.h"
 #include "device_config.h"
-#include "service/joint.h"
+#include "service/arm.h"
 
 namespace {
 
@@ -18,7 +18,8 @@ constexpr uint32_t kStatusIntervalMs = 1000;
 constexpr uint32_t kDefaultMoveMs = 1000;
 constexpr uint32_t kMaxMoveMs = 60000;
 
-constexpr const char* kUsage = "[cmd] on | off | move <rad> [ms] | stop | demo  (move 기본 1000ms, 최대 60000ms)";
+constexpr const char* kUsage =
+    "[cmd] on | off | move <관절> <rad> [ms] | stop | demo  (관절은 1부터, move 기본 1000ms, 최대 60000ms)";
 
 // 회전 예제의 단계. 목표가 한계를 벗어나면 Joint가 클램프한다
 struct DemoStep {
@@ -28,9 +29,10 @@ struct DemoStep {
 constexpr DemoStep kDemoSteps[] = {{0.5f, 1000}, {1.0f, 1000}, {-0.3f, 2000}, {0.0f, 1000}};
 constexpr size_t kDemoStepCount = sizeof(kDemoSteps) / sizeof(kDemoSteps[0]);
 constexpr uint32_t kDemoSettleMs = 300;  // 보간이 끝난 뒤 서보가 따라오기를 기다리는 시간
+constexpr size_t kDemoJoint = 0;         // 예제가 돌리는 관절 (첫 관절). 나머지 관절은 제자리에 둔다
 
 DeviceConfig config("/config.ini");
-Joint joint(config);
+Arm arm(config);
 SerialConsole console;
 
 // 진행 중인 회전 예제
@@ -47,17 +49,17 @@ bool startDemoStep(uint32_t nowMs) {
   Serial.printf("[demo] %u/%u: %.3f rad로 %lums 동안 이동\n", unsigned(demo.step + 1), unsigned(kDemoStepCount),
                 step.target, (unsigned long)step.durationMs);
   demo.stepStartMs = nowMs;
-  return joint.setTarget(step.target, step.durationMs, nowMs);
+  return arm.setTarget(kDemoJoint, step.target, step.durationMs, nowMs);
 }
 
 // 토크를 켜고 첫 단계를 시작한다. 이미 켜져 있던 토크는 끝나도 그대로 둔다
 bool startDemo(uint32_t nowMs) {
-  const bool torqueWasOn = joint.torqueEnabled();
-  if (!joint.torqueOn()) return false;  // 이유는 Joint가 출력한다
+  const bool torqueWasOn = arm.torqueEnabled();
+  if (!arm.torqueOn()) return false;  // 이유는 Arm이 출력한다
   demo = Demo{true, !torqueWasOn, 0, 0};
   if (!startDemoStep(nowMs)) {
     demo.active = false;
-    if (demo.ownsTorque) joint.torqueOff();
+    if (demo.ownsTorque) arm.torqueOff();
     return false;
   }
   return true;
@@ -67,7 +69,7 @@ bool startDemo(uint32_t nowMs) {
 void cancelDemo() {
   if (!demo.active) return;
   demo.active = false;
-  joint.hold();
+  arm.hold();
   Serial.println("[demo] 중단: 지금 지령 위치에서 멈춘다");
 }
 
@@ -77,13 +79,13 @@ void updateDemo(uint32_t nowMs) {
   const DemoStep& step = kDemoSteps[demo.step];
   if (nowMs - demo.stepStartMs < step.durationMs + kDemoSettleMs) return;
 
-  const JointState& state = joint.state();
+  const JointState& state = arm.state(kDemoJoint);
   if (state.valid) {
     Serial.printf("[demo] %u/%u 도착: 지령 %.3f rad, 실제 %.3f rad\n", unsigned(demo.step + 1),
-                  unsigned(kDemoStepCount), joint.setpoint(), state.position);
+                  unsigned(kDemoStepCount), arm.setpoint(kDemoJoint), state.position);
   } else {
     Serial.printf("[demo] %u/%u 도착: 지령 %.3f rad, 실제 위치는 읽지 못했다\n", unsigned(demo.step + 1),
-                  unsigned(kDemoStepCount), joint.setpoint());
+                  unsigned(kDemoStepCount), arm.setpoint(kDemoJoint));
   }
 
   if (++demo.step < kDemoStepCount) {
@@ -91,7 +93,7 @@ void updateDemo(uint32_t nowMs) {
     return;
   }
   demo.active = false;
-  if (demo.ownsTorque) joint.torqueOff();
+  if (demo.ownsTorque) arm.torqueOff();
   Serial.println("[demo] 끝");
 }
 
@@ -108,33 +110,36 @@ void runCommand(char* line) {
   const char* name = strtok(line, " \t");
   const char* arg1 = strtok(nullptr, " \t");
   const char* arg2 = strtok(nullptr, " \t");
+  const char* arg3 = strtok(nullptr, " \t");
   const bool extra = strtok(nullptr, " \t") != nullptr;
   if (name == nullptr) return;
   cancelDemo();  // 어떤 명령이든 진행 중인 예제를 멈춘다
 
   bool ok = false;
   if (strcmp(name, "on") == 0 && arg1 == nullptr) {
-    ok = joint.torqueOn();
+    ok = arm.torqueOn();
   } else if (strcmp(name, "off") == 0 && arg1 == nullptr) {
-    ok = joint.torqueOff();
+    ok = arm.torqueOff();
   } else if (strcmp(name, "stop") == 0 && arg1 == nullptr) {
-    joint.hold();
+    arm.hold();
     ok = true;
-  } else if (strcmp(name, "move") == 0 && arg1 != nullptr && !extra) {
+  } else if (strcmp(name, "move") == 0 && arg2 != nullptr && !extra) {
+    uint32_t number = 0;  // 관절 번호 (1부터). 관절 수를 넘는지는 Arm이 확인한다
     float target = 0;
     uint32_t durationMs = kDefaultMoveMs;
-    if (!parseAngle(arg1, target) || (arg2 != nullptr && !parseDuration(arg2, durationMs))) {
+    if (!parseUint(arg1, number) || number == 0 || !parseAngle(arg2, target) ||
+        (arg3 != nullptr && !parseDuration(arg3, durationMs))) {
       Serial.println(kUsage);
       return;
     }
-    ok = joint.setTarget(target, durationMs, millis());
+    ok = arm.setTarget(number - 1, target, durationMs, millis());
   } else if (strcmp(name, "demo") == 0 && arg1 == nullptr) {
     ok = startDemo(millis());
   } else {
     Serial.println(kUsage);
     return;
   }
-  Serial.println(ok ? "[cmd] ok" : "[cmd] 실패");  // 실패 이유는 Joint가 먼저 출력한다
+  Serial.println(ok ? "[cmd] ok" : "[cmd] 실패");  // 실패 이유는 Arm·Joint가 먼저 출력한다
 }
 
 }  // namespace
@@ -143,9 +148,9 @@ void setup() {
   // 출력이 몰려도 loop(서보 제어 주기)가 시리얼 송신을 기다리며 막히지 않게 송신 버퍼를 둔다
   Serial.setTxBufferSize(2048);
   Serial.begin(115200);
-  Serial.println("\n[node] 로봇팔 노드 시작 (서보 1개, 시리얼 명령)");
+  Serial.println("\n[node] 로봇팔 노드 시작 (시리얼 명령)");
 
-  joint.begin();  // 실패해도 멈추지 않는다. 명령은 이유를 출력하고 실패한다
+  arm.begin();  // 실패해도 멈추지 않는다. 명령은 이유를 출력하고 실패한다
   Serial.println(kUsage);
 }
 
@@ -153,11 +158,11 @@ void loop() {
   while (char* line = console.poll()) runCommand(line);
   const uint32_t now = millis();
   updateDemo(now);
-  joint.update(now);
+  arm.update(now);
 
   static uint32_t lastStatusMs = 0;
   if (now - lastStatusMs >= kStatusIntervalMs) {
     lastStatusMs = now;
-    joint.printStatus();
+    arm.printStatus();
   }
 }

@@ -17,8 +17,8 @@ bool StsServo::begin() {
   if (!config_.load()) return false;  // 이유는 DeviceConfig가 출력한다
 
   uint32_t id = 0;
-  if (!config_.getUint("servo", "id", id) || id > sts::kMaxId) {
-    Serial.printf("[servo] 설정 servo.id: 0~%u 정수가 필요하다\n", sts::kMaxId);
+  if (!config_.getUint(section_, "servo_id", id) || id > sts::kMaxId) {
+    Serial.printf("[servo] 설정 %s.servo_id: 0~%u 정수가 필요하다\n", section_, sts::kMaxId);
     return false;
   }
   id_ = uint8_t(id);
