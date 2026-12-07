@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <math.h>
 
+#include "driver/sts_ids.h"
+
 namespace {
 
 // 서보 버스: Waveshare Bus Servo Adapter (A)의 UART 헤더(점퍼 A)에 같은 이름끼리 잇는다. TX→TXD, RX→RXD
@@ -149,6 +151,23 @@ void Joint::printStatus() const {
     Serial.printf(" %s=%lu", servoResultName(r), bus_.count(r));
   }
   Serial.println();
+}
+
+bool Joint::scanServos() { return sts::scanIds(bus_) > 0; }
+
+bool Joint::changeServoId(uint32_t from, uint32_t to) {
+  // 관절 서보의 ID를 토크가 켜진 채로 바꾸면 그 뒤로 지령이 닿지 않는다
+  if (torque_) {
+    Serial.println("[joint] ID를 바꾸지 않았다: 토크를 먼저 끈다 (off)");
+    return false;
+  }
+  if (!sts::changeId(bus_, from, to)) return false;  // 이유는 sts::changeId가 출력한다
+  if (started_ && from == stsServo_.id()) {
+    Serial.printf("[joint] 관절 서보(servo.id=%u)의 ID가 바뀌었다 (새 ID %lu). 이 서보를 계속 쓰려면 설정 servo.id를 "
+                  "고쳐 올리고(uploadfs) 재부팅한다\n",
+                  unsigned(stsServo_.id()), (unsigned long)to);
+  }
+  return true;
 }
 
 // 서보 상태를 읽는다. 응답이 없으면 false이고 state_.valid가 false가 된다

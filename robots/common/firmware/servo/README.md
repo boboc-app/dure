@@ -10,7 +10,8 @@
 service   관절 (robots/arm/firmware/src/service/joint. 로봇팔 전용이라 이 라이브러리 밖에 있다)
   │  PositionServo: 위치 [스텝], 한 바퀴 스텝 수, 상태 읽기, 토크, 목표 쓰기
   ▼
-driver    StsServo (Feetech STS 계열: STS3215, Waveshare ST3215 등), 메모리 표 (sts_registers.h)
+driver    StsServo (Feetech STS 계열: STS3215, Waveshare ST3215 등), 메모리 표 (sts_registers.h),
+          ID 찾기·바꾸기 (sts_ids.h)
   │
   ▼
 io        StsBus (반이중 UART), 패킷 (sts_packet.h), 결과 코드 ServoResult (servo_result.h)
@@ -61,6 +62,7 @@ if (stsServo.begin()) {            // 설정을 읽고 서보를 확인해 출�
 | `src/driver/position_servo.h` | `PositionServo` 인터페이스, `ServoState` |
 | `src/driver/sts_servo` | `StsServo`: `PositionServo` 구현 |
 | `src/driver/sts_registers.h` | 메모리 표 중 쓰는 주소 |
+| `src/driver/sts_ids` | 버스에 물린 서보의 ID 찾기(`sts::scanIds`)·바꾸기(`sts::changeId`) |
 | `src/io/sts_bus` | `StsBus`: 명령을 보내고 응답을 기다린다 |
 | `src/io/sts_packet` | 명령 패킷 만들기, 응답 프레임 해석, 부호 있는 값 풀기. 아두이노에 의존하지 않는다 |
 | `src/io/servo_result.h` | 명령 결과 코드 `ServoResult`. 버스가 만들고 드라이버를 거쳐 위로 그대로 올라간다 |
@@ -83,9 +85,25 @@ if (stsServo.begin()) {            // 설정을 읽고 서보를 확인해 출�
 4. 보낸 명령과 바이트가 같은 프레임은 에코로 보고 건너뛴다. 2바이트 읽기 명령의 에코는 응답과 모양·체크섬까지 같아서, 걸러내지 않으면 엉뚱한 값을 읽은 것으로 받아들인다
 5. ID와 데이터 길이가 맞으면 `ok`. 아니면 깨진 프레임을 봤을 때 `corrupt`, 아무것도 없었으면 `timeout`
 
+### ID 찾기·바꾸기 (`sts_ids`)
+
+서보는 버스에서 ID로만 구별되고, 출하 때는 모두 ID 1이다. 그래서 조립 전에 서보마다 ID를 정해 둔다. 로봇팔 펌웨어에서는 `scan`·`setid` 명령으로 한다 ([사용법](../../../arm/firmware/#서보-id-정하기)).
+
+- `scanIds`: ID 0~253에 모델 번호 읽기를 보내, 응답한 ID의 모델 번호와 현재 위치를 출력한다. 응답 없는 ID마다 약 1ms를 기다리므로 모두 약 0.3초 걸린다. 버스와 같은 속도(1Mbps)로 설정된 서보만 찾는다
+- 서보가 있는지 볼 때(스캔, `changeId`의 `from`) 위치까지 읽는다. ID가 같은 서보가 둘이면 모델 번호 응답은 똑같아서 겹쳐도 멀쩡해 보일 수 있지만, 위치는 서보마다 달라 겹치면 깨지기 쉽다
+- `changeId(from, to)`: 아래 순서로 바꾼다. 바뀌지 않았으면 옛 ID로 다시 잠근다
+  1. `from`이 응답하는지(깨진 응답이면 같은 ID 서보가 둘 이상일 수 있어 바꾸지 않는다), `to`에 응답하는 서보가 없는지 확인한다
+  2. 잠금(주소 55)에 0을 써서, EEPROM에 쓴 값이 전원을 꺼도 남게 한다
+  3. ID(주소 5)에 `to`를 쓴다. 이 쓰기의 응답이 옛 ID로 오는지 새 ID로 오는지는 자료에 없어서 응답은 보지 않는다
+  4. 10ms 간격으로 5번까지 `to`로 읽어 바뀐 것을 확인한다. EEPROM에 저장하는 동안 응답하지 않을 수 있어서다 (간격과 횟수는 임시값)
+  5. 새 ID로 잠금에 1을 쓴다. 잠금은 RAM이라 전원을 켜면 1이므로, 이 쓰기가 실패해도 전원을 다시 넣으면 잠긴다
+- 바꾼 ID가 EEPROM에 남았는지는 서보 전원을 다시 넣은 뒤 스캔해서 확인한다
+- ID가 같은 서보가 둘 이상 물려 있으면 응답이 겹친다. 깨진 응답(`corrupt`)이 오면 그렇다고 출력하고 바꾸지 않지만, 위치까지 같아 겹친 응답이 멀쩡해 보이면 구별하지 못하고 모두 같은 새 ID로 바뀐다. 바꿀 ID를 가진 서보는 버스에 하나만 둔다
+- 스캔과 ID 변경에 쓴 명령도 `StsBus::count`에 들어간다 (응답 없는 ID마다 `timeout` 1)
+
 ### 서보 쪽 설정에 대한 가정
 
-이 드라이버는 서보의 EEPROM을 쓰지 않는다.
+이 드라이버는 ID를 바꿀 때(`sts::changeId`) 말고는 서보의 EEPROM을 쓰지 않는다.
 
 - 통신 속도 1Mbps (공장 기본값)
 - 응답 지연(`Return_Delay_Time`, 주소 7): 공장 기본값 250(500us)까지 기다린다. LeRobot 설정 도구를 거친 서보는 0(2us)이라 더 빠르다
@@ -95,7 +113,7 @@ if (stsServo.begin()) {            // 설정을 읽고 서보를 확인해 출�
 
 - **STS 계열과 메모리 표가 같은 모델**: 코드는 그대로 두고 보드에서 확인한다. 부팅 출력의 모델 번호, 1초마다 찍히는 `raw`·`volt`·`temp`가 그럴듯한지, 손으로 돌릴 때 `raw`가 0~4095 안에서 움직이는지 본다
 - **해상도·위치 범위만 다른 Feetech 모델**: `StsServo`의 `stepsPerTurn`·`minPosition`·`maxPosition`을 모델에 따라 바꾼다 (지금은 4096스텝 고정)
-- **메모리 표나 프로토콜이 다른 서보** (Feetech SCS 계열, Dynamixel 등): `PositionServo`를 구현하는 클래스를 `src/driver/`에, 버스가 다르면 그 버스를 `src/io/`에 새로 만든다. 그리고 로봇팔 펌웨어 `Joint`의 서보 멤버(`StsBus`, `StsServo`)를 그것으로 바꾼다. 고칠 곳은 그 멤버를 직접 쓰는 생성자·`begin`·`printStatus`뿐이고, 제어 코드는 바꾸지 않는다. 구현할 것은 아래 여섯 가지다
+- **메모리 표나 프로토콜이 다른 서보** (Feetech SCS 계열, Dynamixel 등): `PositionServo`를 구현하는 클래스를 `src/driver/`에, 버스가 다르면 그 버스를 `src/io/`에 새로 만든다. 그리고 로봇팔 펌웨어 `Joint`의 서보 멤버(`StsBus`, `StsServo`)를 그것으로 바꾼다. 고칠 곳은 그 멤버를 직접 쓰는 생성자·`begin`·`printStatus`와 ID 명령(`scanServos`·`changeServoId`. 서보 종류에 맞는 ID 찾기·바꾸기로 바꾼다)뿐이고, 제어 코드는 바꾸지 않는다. 구현할 것은 아래 여섯 가지다
   - `stepsPerTurn`, `minPosition`, `maxPosition`: 위치 단위와 범위
   - `readState`: 위치 [스텝], 부하 비율, 전압 [V], 온도, 상태 비트
   - `setTorque`, `writeGoal`: 응답으로 적용을 확인한다. 범위 밖 목표는 보내지 않고 `bad_request`
@@ -105,4 +123,4 @@ if (stsServo.begin()) {            // 설정을 읽고 서보를 확인해 출�
 ## 아직 하지 않은 것
 
 - 여러 서보를 한 패킷으로 읽고 쓰기(sync read/write): 팔 전체를 구동할 때 넣는다
-- EEPROM 쓰기 (ID, 응답 지연, 영점 오프셋 등)
+- ID 말고 다른 EEPROM 값 쓰기 (응답 지연, 영점 오프셋 등)

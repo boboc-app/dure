@@ -2,6 +2,7 @@
 
 // 관절 하나를 서보 하나로 구동한다. 팔 전체로 넓히기 전에 서보 1개로 구동을 확인하는 단계다.
 // 서보 버스와 서보는 Joint가 갖고, 서보와의 통신은 Joint만 한다 (main은 Joint만 안다).
+// 버스를 가진 쪽이라 버스에 물린 서보의 ID를 찾고 바꾸는 일(조립 전 ID 설정)도 맡는다.
 //
 // - 서보는 Feetech STS 계열(StsServo)이고 UART1 버스에 물린다 (배선은 joint.cpp)
 // - 설정 파일 [servo]의 ID, [joint]의 영점·한계(서보 위치 [스텝])를 쓴다
@@ -49,6 +50,12 @@ class Joint {
   // 관절·서보 상태와 서보 통신 결과별 누적 수를 한 줄로 출력한다. 시작하지 않았으면 출력하지 않는다
   void printStatus() const;
 
+  // 버스에 물린 서보를 모두 찾아 ID, 모델 번호, 위치를 출력한다. 서보 설정이 없어도 된다. 하나라도 찾으면 true
+  bool scanServos();
+  // 버스에 물린 서보의 ID를 from에서 to로 바꾼다 (서보 EEPROM에 남는다). 서보 설정이 없어도 되지만,
+  // 토크가 켜져 있으면 바꾸지 않는다. 관절 서보의 ID를 바꿨으면 설정을 고쳐야 한다고 출력한다
+  bool changeServoId(uint32_t from, uint32_t to);
+
   bool started() const { return started_; }
   bool calibrated() const { return calibrated_; }
   bool torqueEnabled() const { return torque_; }
@@ -64,7 +71,8 @@ class Joint {
 
   DeviceConfig& config_;
 
-  // 서보. 종류를 바꿀 때 고칠 곳은 이 멤버들과, 이들을 직접 쓰는 생성자·begin·printStatus뿐이다.
+  // 서보. 종류를 바꿀 때 고칠 곳은 이 멤버들과, 이들을 직접 쓰는 생성자·begin·printStatus·scanServos·
+  // changeServoId뿐이다.
   // 제어 코드는 servo_(PositionServo 인터페이스)로만 서보를 다룬다
   StsBus bus_;
   StsServo stsServo_;

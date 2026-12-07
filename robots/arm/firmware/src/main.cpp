@@ -2,6 +2,7 @@
 // 지금은 서보 1개를 시리얼 명령으로 구동해 확인하는 단계다. 제어 채널(네트워크)은 그다음에 다시 붙인다.
 // 명령은 kUsage, 관절 상태는 1초마다 시리얼로 출력한다. 서보와의 통신은 Joint가 맡는다.
 // `demo`는 정해 둔 각도들을 차례로 지나며 서보를 돌리는 회전 예제다 (kDemoSteps).
+// `scan`·`setid`는 버스에 물린 서보의 ID를 찾고 바꾼다 (조립 전에 서보마다 ID를 정할 때).
 
 #include <Arduino.h>
 #include <stdlib.h>
@@ -17,7 +18,8 @@ constexpr uint32_t kDefaultMoveMs = 1000;
 constexpr uint32_t kMaxMoveMs = 60000;
 constexpr size_t kMaxLineLength = 63;
 
-constexpr const char* kUsage = "[cmd] on | off | move <rad> [ms] | stop | demo  (move 기본 1000ms, 최대 60000ms)";
+constexpr const char* kUsage =
+    "[cmd] on | off | move <rad> [ms] | stop | demo | scan | setid <옛 ID> <새 ID>  (move 기본 1000ms, 최대 60000ms)";
 
 // 회전 예제의 단계. 목표가 한계를 벗어나면 Joint가 클램프한다
 struct DemoStep {
@@ -99,14 +101,17 @@ bool parseAngle(const char* text, float& out) {
   return end != text && *end == '\0';  // NaN·무한대는 Joint가 거른다
 }
 
-bool parseDuration(const char* text, uint32_t& out) {
+// 부호 없는 10진 정수. 너무 큰 수는 strtoul이 ULONG_MAX(ESP32에서 UINT32_MAX)로 돌려준다
+bool parseUint(const char* text, uint32_t& out) {
   if (*text < '0' || *text > '9') return false;  // strtoul은 부호를 받아들인다
   char* end = nullptr;
   const unsigned long value = strtoul(text, &end, 10);
-  if (*end != '\0' || value > kMaxMoveMs) return false;
+  if (*end != '\0') return false;
   out = uint32_t(value);
   return true;
 }
+
+bool parseDuration(const char* text, uint32_t& out) { return parseUint(text, out) && out <= kMaxMoveMs; }
 
 // 명령 한 줄을 실행한다. 받은 줄을 먼저 되돌려 출력한다 (시리얼 모니터는 보통 입력을 보여 주지 않는다)
 void runCommand(char* line) {
@@ -136,6 +141,16 @@ void runCommand(char* line) {
     ok = joint.setTarget(target, durationMs, millis());
   } else if (strcmp(name, "demo") == 0 && arg1 == nullptr) {
     ok = startDemo(millis());
+  } else if (strcmp(name, "scan") == 0 && arg1 == nullptr) {
+    ok = joint.scanServos();
+  } else if (strcmp(name, "setid") == 0 && arg2 != nullptr && !extra) {
+    uint32_t from = 0;
+    uint32_t to = 0;
+    if (!parseUint(arg1, from) || !parseUint(arg2, to)) {  // ID 범위는 Joint가 확인한다
+      Serial.println(kUsage);
+      return;
+    }
+    ok = joint.changeServoId(from, to);
   } else {
     Serial.println(kUsage);
     return;
