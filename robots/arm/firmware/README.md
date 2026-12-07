@@ -2,6 +2,8 @@
 
 ESP32-S3 N16R8용 PlatformIO(Arduino) 프로젝트. 지금은 **서보 1개**를 시리얼 명령으로 구동하는 단계다. 제어 채널(WiFi·[노드 UDP 프로토콜](../../../protocol/node-udp/))은 서보 구동을 확인한 뒤 다시 붙이고, 그다음 팔 전체(관절 6개)로 넓힌다. 설정·서보 코드는 공통 라이브러리 [`config`](../../common/firmware/config/), [`servo`](../../common/firmware/servo/)에 있다.
 
+펌웨어는 두 가지다. 로봇팔 노드 펌웨어(env `arm`)가 로봇을 움직이고, 서보 ID 설정 펌웨어(env `servo-setup`)는 조립 전에 서보마다 ID를 정할 때만 올린다 ([서보 ID 정하기](#서보-id-정하기)).
+
 ## 배선
 
 서보 어댑터는 [Waveshare Bus Servo Adapter (A)](https://www.waveshare.com/wiki/Bus_Servo_Adapter_(A))다. ESP32를 어댑터의 UART 헤더에 잇는다.
@@ -20,7 +22,7 @@ ESP32-S3 N16R8용 PlatformIO(Arduino) 프로젝트. 지금은 **서보 1개**를
 - 논리 레벨이 3.3V라 ESP32에 바로 이어도 된다
 - GPIO19·20은 네이티브 USB(D-·D+) 핀이다. 펌웨어가 UART로 잡으면 네이티브 USB가 꺼지므로, 서보 버스를 이은 채로는 네이티브 USB 포트를 쓰지 않는다 (업로드·시리얼은 UART 포트로)
 
-핀은 `src/service/joint.cpp`의 `kServoTxPin`·`kServoRxPin`이다.
+핀은 `src/service/servo_bus_wiring.h`의 `kServoTxPin`·`kServoRxPin`이다. 두 펌웨어가 같이 쓴다.
 
 ## 설정 파일
 
@@ -35,7 +37,7 @@ pio run -t uploadfs                                       # 설정 파일을 보
 
 | 키 | 값 |
 |---|---|
-| `servo.id` | 구동할 서보 ID (0~253). 없거나 틀리면 서보를 쓰지 않는다 ([`servo` README](../../common/firmware/servo/#설정-configini)). 서보의 ID는 `setid`로 정한다 ([서보 ID 정하기](#서보-id-정하기)) |
+| `servo.id` | 구동할 서보 ID (0~253). 없거나 틀리면 서보를 쓰지 않는다 ([`servo` README](../../common/firmware/servo/#설정-configini)). 서보의 ID는 서보 ID 설정 펌웨어로 정한다 ([서보 ID 정하기](#서보-id-정하기)) |
 | `joint.zero` | 0 rad인 서보 위치 [스텝] |
 | `joint.min`, `joint.max` | 이동 한계 [스텝]. 서보의 위치 범위(STS 계열 0~4095) 안이고 `min ≤ zero ≤ max`, `min < max` |
 
@@ -46,15 +48,63 @@ pio run -t uploadfs                                       # 설정 파일을 보
 
 ## 빌드·업로드
 
+| env | 펌웨어 | 소스 |
+|---|---|---|
+| `arm` (기본) | 로봇팔 노드 | `src/main.cpp` |
+| `servo-setup` | 서보 ID 설정 | `src/setup/main.cpp` |
+
 ```bash
-pio run                  # 빌드
+pio run                  # 빌드 (기본 env arm)
 pio run -t upload        # 펌웨어 업로드
 pio device monitor       # 시리얼 출력·명령 입력 (115200)
 ```
 
+- 다른 env는 `-e servo-setup`처럼 붙인다. `-e` 없이 하면 기본 env(`arm`)만 빌드하고 올린다
+- 두 env는 보드 설정과 파티션 표를 같이 쓴다. 그래서 다른 펌웨어를 올려도 보드에 올린 설정 파일은 남는다
 - 처음에는 `upload`와 `uploadfs`를 둘 다 해야 한다. 설정 파일이 없으면 부팅은 하지만 서보를 쓰지 않고, 시리얼에 이유를 출력한다.
 - 시리얼은 보드의 UART 쪽 USB 포트(보통 "COM" 또는 "UART" 표기)로 나온다. 네이티브 USB 포트에 꽂으면 출력이 보이지 않는다.
 - `platformio.ini`의 nanopb 설정(노드 UDP 프로토콜 코드 생성)은 지금 쓰지 않지만, 제어 채널을 다시 붙일 때 쓰려고 남겨 두었다.
+
+## 서보 ID 정하기
+
+서보는 버스에서 ID로만 구별되고, 출하 때는 모두 ID 1이다. ID가 같은 서보가 둘 이상 물려 있으면 응답이 겹치고, 그 상태로 ID를 바꾸면 모두 같은 새 ID로 바뀐다. 그래서 조립 전에 서보마다 ID를 정해 둔다 (SO-101은 관절 순서대로 1~6). ID는 서보에 남으므로 서보마다 한 번만 하면 된다.
+
+서보 ID 설정 펌웨어로 한다. 배선은 로봇팔 노드와 같고, 설정 파일은 쓰지 않는다. 명령 입력 방식은 노드 펌웨어의 [시리얼 명령](#시리얼-명령)과 같다.
+
+```bash
+pio run -e servo-setup -t upload   # 서보 ID 설정 펌웨어를 올린다
+pio device monitor --echo
+```
+
+| 명령 | 하는 일 |
+|---|---|
+| `scan` | 버스에 물린 서보를 모두 찾아 ID, 모델 번호, 현재 위치 [스텝]를 출력한다. 약 0.3초 걸린다. 하나도 없으면 실패 |
+| `setid <옛 ID> <새 ID>` | 서보의 ID를 바꾼다. 서보의 EEPROM에 남는다 |
+
+지킬 것은 **바꿀 ID를 가진 서보가 버스에 하나뿐**이라는 것이다. 그래서 서보를 하나씩 더 이어 가며 큰 번호부터 정하면 앞의 서보를 뺄 필요가 없다.
+
+1. 서보 하나만 연결하고 `setid 1 6`
+2. 서보를 하나 더 잇고 `setid 1 5`. 같은 식으로 `setid 1 2`까지 한다
+3. 마지막 서보는 1로 둔다
+4. 서보 전원을 껐다 켠 뒤 `scan`으로 1~6이 모두 응답하는지 확인한다. 정한 번호는 서보에 적어 둔다
+5. 로봇팔 노드 펌웨어를 다시 올린다 (`pio run -t upload`)
+
+```
+> scan
+[servo] id=1: 모델 번호 777, 위치 2048
+[servo] ID 0~253 중 1개가 응답했다
+[cmd] ok
+> setid 1 6
+[servo] ID를 바꿨다: 1 → 6. 서보 전원을 다시 넣은 뒤 scan으로 남았는지 확인한다
+[cmd] ok
+```
+
+- `id=1: 응답이 깨졌다`가 나오면 ID 1인 서보가 둘 이상 물려 있을 수 있다. 이때 `setid`는 바꾸지 않는다. 다만 겹친 응답이 멀쩡해 보이면 알아채지 못하니, 바꿀 ID를 가진 서보는 하나만 두는 규칙을 지킨다
+- 새 ID로 이미 응답하는 서보가 있으면 바꾸지 않는다
+- 조립한 뒤 어느 서보가 어느 ID인지 헷갈리면, 관절 하나를 손으로 돌리고 다시 `scan`해서 위치가 바뀐 ID를 찾는다
+- ID를 바꾼 서보를 관절로 쓰려면 설정 `servo.id`도 그 ID로 맞춘다
+- 버스와 같은 속도(1Mbps, 공장 기본값)로 설정된 서보만 찾는다
+- 바꾸는 순서와 한계는 [`servo` README](../../common/firmware/servo/#id-찾기바꾸기-sts_ids)에 있다
 
 ## 동작 확인
 
@@ -81,8 +131,6 @@ pio device monitor       # 시리얼 출력·명령 입력 (115200)
 | `move <rad> [ms]` | 목표 각도로 이동한다. 시간은 기본 1000ms, 최대 60000ms |
 | `stop` | 지금 지령 위치에서 멈춘다 |
 | `demo` | 회전 예제. 토크를 켜고 0.5 → 1.0 → -0.3 → 0 rad를 차례로 지난다. 단계마다 도착 각도를 출력하고, 끝나면 토크를 끈다 (예제 전에 토크가 켜져 있었으면 그대로 둔다) |
-| `scan` | 버스에 물린 서보를 모두 찾아 ID, 모델 번호, 현재 위치 [스텝]를 출력한다. 하나도 없으면 실패 |
-| `setid <옛 ID> <새 ID>` | 서보의 ID를 바꾼다. 서보의 EEPROM에 남는다. 토크가 켜져 있으면 실패 ([서보 ID 정하기](#서보-id-정하기)) |
 
 ```
 > on
@@ -94,35 +142,6 @@ pio device monitor       # 시리얼 출력·명령 입력 (115200)
 [cmd] ok
 ```
 
-### 서보 ID 정하기
-
-서보는 버스에서 ID로만 구별되고, 출하 때는 모두 ID 1이다. ID가 같은 서보가 둘 이상 물려 있으면 응답이 겹치고, 그 상태로 ID를 바꾸면 모두 같은 새 ID로 바뀐다. 그래서 조립 전에 서보마다 ID를 정해 둔다 (SO-101은 관절 순서대로 1~6). ID는 서보에 남으므로 서보마다 한 번만 하면 된다.
-
-지킬 것은 **바꿀 ID를 가진 서보가 버스에 하나뿐**이라는 것이다. 그래서 서보를 하나씩 더 이어 가며 큰 번호부터 정하면 앞의 서보를 뺄 필요가 없다.
-
-1. 서보 하나만 연결하고 `setid 1 6`
-2. 서보를 하나 더 잇고 `setid 1 5`. 같은 식으로 `setid 1 2`까지 한다
-3. 마지막 서보는 1로 둔다
-4. 서보 전원을 껐다 켠 뒤 `scan`으로 1~6이 모두 응답하는지 확인한다. 정한 번호는 서보에 적어 둔다
-
-```
-> scan
-[servo] id=1: 모델 번호 777, 위치 2048
-[servo] ID 0~253 중 1개가 응답했다
-[cmd] ok
-> setid 1 6
-[servo] ID를 바꿨다: 1 → 6. 서보 전원을 다시 넣은 뒤 scan으로 남았는지 확인한다
-[cmd] ok
-```
-
-- 서보 설정(`servo.id`)이 없어도 된다
-- `id=1: 응답이 깨졌다`가 나오면 ID 1인 서보가 둘 이상 물려 있을 수 있다. 이때 `setid`는 바꾸지 않는다. 다만 겹친 응답이 멀쩡해 보이면 알아채지 못하니, 바꿀 ID를 가진 서보는 하나만 두는 규칙을 지킨다
-- 조립한 뒤 어느 서보가 어느 ID인지 헷갈리면, 관절 하나를 손으로 돌리고 다시 `scan`해서 위치가 바뀐 ID를 찾는다
-- 새 ID로 이미 응답하는 서보가 있으면 바꾸지 않는다
-- 관절 서보(`servo.id`)의 ID를 바꾸면 그 서보는 더 응답하지 않는다. 계속 쓰려면 설정을 고쳐 올리고(`uploadfs`) 재부팅한다
-- 버스와 같은 속도(1Mbps, 공장 기본값)로 설정된 서보만 찾는다
-- 바꾸는 순서와 한계는 [`servo` README](../../common/firmware/servo/#id-찾기바꾸기-sts_ids)에 있다
-
 ## 동작 규칙
 
 - 토크는 `on`·`off`로만 켜고 끈다. 부팅 때는 서보의 토크 상태를 건드리지 않는다
@@ -132,18 +151,21 @@ pio device monitor       # 시리얼 출력·명령 입력 (115200)
 - 한계를 벗어난 목표는 클램프한다. NaN·무한대는 실패
 - 지령 위치는 3 rad/s보다 빨리 바뀌지 않는다 (임시값)
 - `demo`도 명령으로만 시작한다. 진행 중에 다른 명령이 오면 예제를 멈추고(지금 지령 위치에서 정지, 토크는 그대로) 그 명령을 실행한다. 예제의 각도와 시간은 `src/main.cpp`의 `kDemoSteps`다
-- 토크가 켜져 있으면 `setid`는 실패한다. 관절 서보의 ID가 바뀌면 그 뒤로 지령이 닿지 않기 때문이다
-- `scan`은 약 0.3초 동안 loop를 막는다 (그동안 제어 주기도 멈춘다). `scan`·`setid`가 보낸 명령도 상태 줄의 누적 수에 들어간다 (응답 없는 ID마다 `timeout` 1)
 
 ## 구조
 
 | 파일 | 하는 일 |
 |---|---|
-| `src/main.cpp` | 시리얼 명령 처리, 회전 예제(`demo`), 관절 상태 출력 (1초마다). `Joint`만 알고 서보는 모른다 |
-| `src/service/joint.{h,cpp}` | `Joint`: 서보 1개를 관절 각도로 구동 (보정값, 보간, 클램프, 속도 제한, 토크). 서보 버스와 서보를 멤버로 갖고 서보와의 통신을 전담한다. 그래서 버스의 서보 ID 찾기·바꾸기(`scan`·`setid`)도 맡는다. 제어 코드는 서보를 `PositionServo` 인터페이스로만 다룬다 |
+| `platformio.ini` | env마다 펌웨어 하나 (`arm`, `servo-setup`). `build_src_filter`로 소스를 고른다 |
+| `src/main.cpp` | 로봇팔 노드 (env `arm`). 시리얼 명령 처리, 회전 예제(`demo`), 관절 상태 출력 (1초마다). `Joint`만 알고 서보는 모른다 |
+| `src/setup/main.cpp` | 서보 ID 설정 (env `servo-setup`). `scan`·`setid` 명령. `ServoSetup`만 안다 |
+| `src/console/serial_console.{h,cpp}` | 두 `main`이 같이 쓰는 시리얼 명령 입력 (줄 읽기, 받은 줄 되돌려 출력, 정수 풀기) |
+| `src/service/joint.{h,cpp}` | `Joint`: 서보 1개를 관절 각도로 구동 (보정값, 보간, 클램프, 속도 제한, 토크). 서보 버스와 서보를 멤버로 갖고 서보와의 통신을 전담한다. 제어 코드는 서보를 `PositionServo` 인터페이스로만 다룬다 |
+| `src/service/servo_setup.{h,cpp}` | `ServoSetup`: 서보 버스를 갖고 서보 ID를 찾고 바꾼다. 절차는 공통 `servo` 라이브러리의 `sts_ids`에 있다 |
+| `src/service/servo_bus_wiring.h` | 서보 버스 배선 (UART1, 핀, 속도). `Joint`와 `ServoSetup`이 같이 쓴다 |
 | `config.example.ini` | 설정 파일 견본 |
 
-코드는 [설계 원칙](../../../README.md#설계-원칙)의 계층(`io`·`driver`·`service`)대로 둔다. `main`은 `service`만 안다. 서보 종류를 바꿀 때는 `service/joint.h`의 서보 멤버(`StsBus`, `StsServo`)를 다른 `PositionServo` 구현으로 바꾼다. 방법은 [`servo` README](../../common/firmware/servo/#다른-서보-붙이기)에 있다.
+코드는 [설계 원칙](../../../README.md#설계-원칙)의 계층(`io`·`driver`·`service`)대로 둔다. `main`은 `service`만 안다. `console`은 `main`들이 같이 쓰는 입력 코드라 계층 밖에 둔다. 서보 종류를 바꿀 때는 `service/joint.h`의 서보 멤버(`StsBus`, `StsServo`)를 다른 `PositionServo` 구현으로 바꾸고, `ServoSetup`의 버스와 ID 찾기·바꾸기도 그 서보에 맞춘다. 방법은 [`servo` README](../../common/firmware/servo/#다른-서보-붙이기)에 있다.
 
 ## 아직 하지 않은 것
 
