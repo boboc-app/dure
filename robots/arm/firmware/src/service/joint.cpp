@@ -3,12 +3,9 @@
 #include <Arduino.h>
 #include <math.h>
 
-namespace {
+#include "service/servo_bus_wiring.h"
 
-// 서보 버스: Waveshare Bus Servo Adapter (A)의 UART 헤더(점퍼 A)에 같은 이름끼리 잇는다. TX→TXD, RX→RXD
-constexpr int8_t kServoTxPin = 17;
-constexpr int8_t kServoRxPin = 18;
-constexpr uint32_t kServoBaud = 1000000;  // Feetech STS 계열 공장 기본값
+namespace {
 
 constexpr uint32_t kControlPeriodMs = 10;
 // 지령 위치가 바뀌는 최대 속도. 어떤 명령이 와도 이보다 빨리 움직이지 않는다 (임시값)
@@ -18,7 +15,7 @@ constexpr float kMaxStepRad = kMaxSpeedRadPerS * kControlPeriodMs / 1000.0f;
 }  // namespace
 
 Joint::Joint(DeviceConfig& config)
-    : config_(config), bus_(Serial1), stsServo_(bus_, config), servo_(stsServo_) {}
+    : config_(config), bus_(servoSerial()), stsServo_(bus_, config), servo_(stsServo_) {}
 
 bool Joint::begin() {
   bus_.begin(kServoBaud, kServoRxPin, kServoTxPin);

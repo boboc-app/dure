@@ -13,6 +13,7 @@ __pycache__/
 # PlatformIO
 .pio/
 /robots/*/firmware/data/config.ini
+compile_commands.json
 
 # Gradle / Kotlin
 .gradle/

@@ -72,7 +72,7 @@ robots/                   로봇 종류별 펌웨어·ROS 패키지·설정
     firmware/network/src/ io: WiFi 접속, UDP 소켓 / driver: 노드 UDP 패킷 / service: 제어 채널
     firmware/servo/src/   io: 서보 버스 / driver: 서보 인터페이스, Feetech STS 계열 드라이버
   arm/                    로봇팔 (이후 car 등)
-    firmware/             노드 펌웨어 (PlatformIO). src/service: 관절
+    firmware/             노드 펌웨어와 서보 ID 설정 펌웨어 (PlatformIO). src/service: 관절, 서보 ID 설정
 tools/                    Python 스크립트 (테스트, 캘리브레이션, 가상 로봇, 디버그 구독기)
   send_node_packet.py     노드 UDP 테스트 패킷 송신
 hardware/                 부품, 배선
