@@ -8,6 +8,7 @@ namespace {
 
 // 지령 위치가 바뀌는 최대 속도. 어떤 명령이 와도 이보다 빨리 움직이지 않는다 (임시값)
 constexpr float kMaxSpeedRadPerS = 3.0f;
+constexpr float kDegreePerRadian = 180.0f / float(M_PI);
 
 }  // namespace
 
@@ -132,11 +133,11 @@ void Joint::update(uint32_t nowMs, uint32_t periodMs) {
 void Joint::printStatus() const {
   if (!started_) return;
   Serial.printf("[%s] torque=%s", name_, torque_ ? "on" : "off");
-  if (torque_) Serial.printf(" set=%.3f", setpoint_);
+  if (torque_) Serial.printf(" set=%.1f", setpoint_ * kDegreePerRadian);
   if (state_.valid) {
     const ServoState& servo = state_.servo;
     Serial.printf(" raw=%ld", long(servo.position));
-    if (calibrated_) Serial.printf(" rad=%.3f", state_.position);
+    if (calibrated_) Serial.printf(" deg=%.1f", state_.position * kDegreePerRadian);
     Serial.printf(" load=%.2f temp=%d volt=%.1f status=0x%02x", servo.load, servo.temperatureC, servo.voltage,
                   unsigned(servo.status));
   } else {

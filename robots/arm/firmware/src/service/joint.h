@@ -49,7 +49,8 @@ class Joint {
   // 제어 주기(periodMs)마다 Arm이 부른다. 상태를 읽고, 토크가 켜져 있으면 지령 위치를 쓴다
   void update(uint32_t nowMs, uint32_t periodMs);
 
-  // 관절·서보 상태를 한 줄로 출력한다. 시작하지 않았으면 출력하지 않는다
+  // 관절·서보 상태를 한 줄로 출력한다. 사람이 읽는 출력이라 각도는 도 [deg]로 적는다 (set, deg).
+  // 시작하지 않았으면 출력하지 않는다
   void printStatus() const;
 
   const char* name() const { return name_; }
