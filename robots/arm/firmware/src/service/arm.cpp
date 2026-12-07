@@ -91,13 +91,13 @@ bool Arm::torqueOff() {
   return ok;
 }
 
-bool Arm::setTarget(uint32_t servoId, float target, uint32_t durationMs, uint32_t nowMs) {
+bool Arm::setTarget(uint32_t servoId, float targetRadian, uint32_t durationMs, uint32_t nowMs) {
   Joint* joint = find(servoId);
   if (joint == nullptr) {
     Serial.printf("[arm] 움직이지 않았다: 서보 ID가 %lu인 관절이 없다\n", (unsigned long)servoId);
     return false;
   }
-  return joint->setTarget(target, durationMs, nowMs);
+  return joint->setTarget(targetRadian, durationMs, nowMs);
 }
 
 void Arm::hold() {

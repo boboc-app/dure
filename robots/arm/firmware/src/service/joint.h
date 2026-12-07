@@ -42,7 +42,7 @@ class Joint {
   // 토크를 끈다. 서보가 응답하지 않으면 false지만, 어느 쪽이든 지령 위치는 더 쓰지 않는다
   bool torqueOff();
   // 목표 각도 [rad]로 durationMs 동안 보간한다. 진행 중인 보간은 대체한다
-  bool setTarget(float target, uint32_t durationMs, uint32_t nowMs);
+  bool setTarget(float targetRadian, uint32_t durationMs, uint32_t nowMs);
   // 지금 지령 위치에서 멈춘다
   void hold();
 

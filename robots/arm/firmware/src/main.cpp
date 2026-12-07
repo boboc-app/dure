@@ -1,11 +1,12 @@
 // 로봇팔 노드 펌웨어.
 // 지금은 관절(서보) 여러 개를 시리얼 명령으로 구동해 확인하는 단계다. 제어 채널(네트워크)은 그다음에 다시 붙인다.
 // 명령은 kUsage, 관절 상태는 1초마다 시리얼로 출력한다. 관절과 서보는 Arm이 맡는다 (main은 Arm만 안다).
-// 관절은 서보 ID로 가리킨다 (move <서보 ID> ...).
+// 관절은 서보 ID로 가리킨다 (move <서보 ID> ...). move의 각도는 도 [deg]로 받아 라디안으로 바꿔 Arm에 넘긴다.
 // `demo`는 정해 둔 각도들을 차례로 지나며 서보 하나를 돌리는 회전 예제다 (kDemoServoId, kDemoSteps).
 // 서보 ID 설정은 별도 펌웨어다 (src/setup/main.cpp, env servo-setup).
 
 #include <Arduino.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -18,13 +19,14 @@ namespace {
 constexpr uint32_t kStatusIntervalMs = 1000;
 constexpr uint32_t kDefaultMoveMs = 1000;
 constexpr uint32_t kMaxMoveMs = 60000;
+constexpr float kRadianPerDegree = float(M_PI) / 180.0f;
 
 constexpr const char* kUsage =
-    "[cmd] on | off | move <서보 ID> <rad> [ms] | stop | demo  (move 기본 1000ms, 최대 60000ms)";
+    "[cmd] on | off | move <서보 ID> <deg> [ms] | stop | demo  (move 기본 1000ms, 최대 60000ms)";
 
 // 회전 예제의 단계. 목표가 한계를 벗어나면 Joint가 클램프한다
 struct DemoStep {
-  float target;         // 목표 각도 [rad]
+  float targetRadian;   // 목표 각도 [rad]
   uint32_t durationMs;  // 보간 시간
 };
 constexpr DemoStep kDemoSteps[] = {{0.5f, 1000}, {1.0f, 1000}, {-0.3f, 2000}, {0.0f, 1000}};
@@ -48,9 +50,9 @@ Demo demo;
 bool startDemoStep(uint32_t nowMs) {
   const DemoStep& step = kDemoSteps[demo.step];
   Serial.printf("[demo] %u/%u: %.3f rad로 %lums 동안 이동\n", unsigned(demo.step + 1), unsigned(kDemoStepCount),
-                step.target, (unsigned long)step.durationMs);
+                step.targetRadian, (unsigned long)step.durationMs);
   demo.stepStartMs = nowMs;
-  return arm.setTarget(kDemoServoId, step.target, step.durationMs, nowMs);
+  return arm.setTarget(kDemoServoId, step.targetRadian, step.durationMs, nowMs);
 }
 
 // 토크를 켜고 첫 단계를 시작한다. 이미 켜져 있던 토크는 끝나도 그대로 둔다
@@ -126,14 +128,14 @@ void runCommand(char* line) {
     ok = true;
   } else if (strcmp(name, "move") == 0 && arg2 != nullptr && !extra) {
     uint32_t servoId = 0;  // 그 ID의 관절이 있는지는 Arm이 확인한다
-    float target = 0;
+    float targetDegree = 0;
     uint32_t durationMs = kDefaultMoveMs;
-    if (!parseUint(arg1, servoId) || !parseAngle(arg2, target) ||
+    if (!parseUint(arg1, servoId) || !parseAngle(arg2, targetDegree) ||
         (arg3 != nullptr && !parseDuration(arg3, durationMs))) {
       Serial.println(kUsage);
       return;
     }
-    ok = arm.setTarget(servoId, target, durationMs, millis());
+    ok = arm.setTarget(servoId, targetDegree * kRadianPerDegree, durationMs, millis());
   } else if (strcmp(name, "demo") == 0 && arg1 == nullptr) {
     ok = startDemo(millis());
   } else {

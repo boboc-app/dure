@@ -38,7 +38,7 @@ class Arm {
   // 모든 관절의 토크를 끈다. 끄지 못한 관절이 있으면 false지만, 어느 쪽이든 지령 위치는 더 쓰지 않는다
   bool torqueOff();
   // 서보 ID가 servoId인 관절을 목표 각도 [rad]로 durationMs 동안 보간한다. 그 관절의 진행 중인 보간은 대체한다
-  bool setTarget(uint32_t servoId, float target, uint32_t durationMs, uint32_t nowMs);
+  bool setTarget(uint32_t servoId, float targetRadian, uint32_t durationMs, uint32_t nowMs);
   // 모든 관절을 지금 지령 위치에서 멈춘다
   void hold();
 

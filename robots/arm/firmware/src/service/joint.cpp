@@ -92,8 +92,8 @@ bool Joint::torqueOff() {
   return setTorque(false);
 }
 
-bool Joint::setTarget(float target, uint32_t durationMs, uint32_t nowMs) {
-  if (!isfinite(target)) {
+bool Joint::setTarget(float targetRadian, uint32_t durationMs, uint32_t nowMs) {
+  if (!isfinite(targetRadian)) {
     Serial.printf("[%s] 움직이지 않았다: 목표가 유한한 수가 아니다\n", name_);
     return false;
   }
@@ -103,7 +103,7 @@ bool Joint::setTarget(float target, uint32_t durationMs, uint32_t nowMs) {
   }
 
   start_ = setpoint_;
-  goal_ = constrain(target, toPosition(min_), toPosition(max_));
+  goal_ = constrain(targetRadian, toPosition(min_), toPosition(max_));
   startMs_ = nowMs;
   durationMs_ = durationMs;
   return true;
