@@ -4,6 +4,7 @@
 // 서보는 Joint가 갖고, 그 서보와의 통신은 Joint만 한다. 관절들이 나눠 쓰는 서보 버스는 Arm이 만들어 넘긴다.
 //
 // - 서보는 Feetech STS 계열(StsServo)이다
+// - 이름은 관절 번호로 정해진다 (n번째 관절이 joint<n>, n은 1부터). 설정 파일의 섹션 이름이자 출력에 붙는 이름이다
 // - 설정 파일에서 자기 섹션(예: [joint1])의 servo_id, 영점·한계(서보 위치 [스텝])를 쓴다
 // - 관절 각도 [rad] = (서보 위치 - 영점) × 2π / 서보의 한 바퀴 스텝 수
 // - 목표가 오면 지금 지령 위치에서 목표까지 정해진 시간 동안 선형 보간한다
@@ -24,9 +25,9 @@ struct JointState {
 
 class Joint {
  public:
-  // name은 설정 파일의 섹션 이름이자 출력에 붙는 이름이다 (예: "joint1"). 문자열은 Joint보다 오래 남아야 한다.
-  // bus는 begin 전에 열어 둔다
-  Joint(StsBus& bus, DeviceConfig& config, const char* name);
+  // number는 1부터 센 관절 번호다. bus는 begin 전에 열어 둔다.
+  // 서보가 이 객체의 이름을 가리키므로, 만든 뒤에는 옮기지 않는다 (복사·이동 불가)
+  Joint(StsBus& bus, DeviceConfig& config, uint32_t number);
 
   Joint(const Joint&) = delete;
   Joint& operator=(const Joint&) = delete;
@@ -68,7 +69,7 @@ class Joint {
   float toPosition(int32_t steps) const;
 
   DeviceConfig& config_;
-  const char* name_;
+  char name_[16];  // "joint" + 관절 번호
 
   // 서보. 종류를 바꿀 때 고칠 곳은 이 멤버들과, 이들을 직접 쓰는 생성자·begin·printStatus·servoId뿐이다
   // (버스는 Arm에 있다). 제어 코드는 servo_(PositionServo 인터페이스)로만 서보를 다룬다

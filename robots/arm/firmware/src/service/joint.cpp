@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <math.h>
+#include <stdio.h>
 
 namespace {
 
@@ -10,8 +11,11 @@ constexpr float kMaxSpeedRadPerS = 3.0f;
 
 }  // namespace
 
-Joint::Joint(StsBus& bus, DeviceConfig& config, const char* name)
-    : config_(config), name_(name), stsServo_(bus, config, name), servo_(stsServo_) {}
+// 서보는 섹션 이름(name_)을 begin에서 처음 읽으므로, 이름은 생성자 본문에서 채워도 된다
+Joint::Joint(StsBus& bus, DeviceConfig& config, uint32_t number)
+    : config_(config), stsServo_(bus, config, name_), servo_(stsServo_) {
+  snprintf(name_, sizeof(name_), "joint%lu", (unsigned long)number);
+}
 
 bool Joint::begin() {
   if (!stsServo_.begin()) return false;  // 서보 설정이 틀리다. 이유는 StsServo가 출력한다
