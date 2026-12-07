@@ -7,7 +7,7 @@
 [설계 원칙](../../../../README.md#설계-원칙)의 계층대로 `src/` 아래를 나눈다. 의존은 아래로만 향한다.
 
 ```
-service   관절, 서보 ID 설정 (robots/arm/firmware/src/service/joint·servo_setup. 로봇팔의 배선을 쓰므로 이 라이브러리 밖에 있다)
+service   팔·관절, 서보 ID 설정 (robots/arm/firmware/src/service/arm·joint·servo_setup. 로봇팔의 배선을 쓰므로 이 라이브러리 밖에 있다)
   │  PositionServo: 위치 [스텝], 한 바퀴 스텝 수, 상태 읽기, 토크, 목표 쓰기
   ▼
 driver    StsServo (Feetech STS 계열: STS3215, Waveshare ST3215 등), 메모리 표 (sts_registers.h),
@@ -19,7 +19,7 @@ io        StsBus (반이중 UART), 패킷 (sts_packet.h), 결과 코드 ServoRes
 
 관절의 제어 코드는 `PositionServo`만 쓰고, 메모리 표·패킷 형식·통신 방식은 구현 안에 둔다. 위치는 서보 고유 단위(스텝)로 주고받고, 각도로 바꾸는 일은 관절이 `stepsPerTurn()`으로 한다. 그래서 해상도가 다른 서보로 바꿔도 제어 코드는 그대로다.
 
-로봇팔 펌웨어에서는 관절(`Joint`)이 버스와 서보를 멤버로 갖고 서보와의 통신을 전담한다. `main`은 `Joint`만 안다.
+로봇팔 펌웨어에서는 팔(`Arm`)이 버스를 갖는다. 관절(`Joint`)은 서보를 하나씩 갖고 그 서보와의 통신을 전담한다. `main`은 `Arm`만 안다.
 
 ## 쓰는 법
 
@@ -28,9 +28,9 @@ io        StsBus (반이중 UART), 패킷 (sts_packet.h), 결과 코드 ServoRes
 ```cpp
 #include "driver/sts_servo.h"  // io/sts_bus.h, driver/position_servo.h도 함께 들어온다
 
-StsBus bus(Serial1);
-StsServo stsServo(bus, config);   // 설정 [servo]의 id
-PositionServo& servo = stsServo;  // 제어 코드는 이것만 쓴다
+StsBus bus(Serial1);                       // 서보 여러 개가 버스 하나를 나눠 쓴다
+StsServo stsServo(bus, config, "joint1");  // 설정 [joint1]의 servo_id
+PositionServo& servo = stsServo;           // 제어 코드는 이것만 쓴다
 
 bus.begin(1000000, rxPin, txPin);  // Feetech STS 계열 공장 기본 속도
 if (stsServo.begin()) {            // 설정을 읽고 서보를 확인해 출력한다
@@ -39,7 +39,7 @@ if (stsServo.begin()) {            // 설정을 읽고 서보를 확인해 출�
 }
 ```
 
-로봇팔 펌웨어에서는 이 코드가 `Joint`의 생성자·`begin` 안에 있다 ([`service/joint.h`](../../../arm/firmware/src/service/joint.h)).
+로봇팔 펌웨어에서는 버스가 `Arm`에, 서보가 `Joint`에 있다 ([`service/arm.h`](../../../arm/firmware/src/service/arm.h), [`service/joint.h`](../../../arm/firmware/src/service/joint.h)).
 
 `PositionServo`의 함수는 서보의 응답을 받거나 시간이 다 될 때까지 막는다 (STS는 최대 약 1ms). 결과는 `ServoResult`(`ok`, `timeout`, `corrupt`, `bad_request`)이고, STS의 결과별 누적 수는 `StsBus::count`로 본다.
 
@@ -47,7 +47,7 @@ if (stsServo.begin()) {            // 설정을 읽고 서보를 확인해 출�
 
 | 키 | 쓰는 곳 | 값 |
 |---|---|---|
-| `servo.id` | `StsServo` | 서보 ID (0~253). 없거나 틀리면 `begin()`이 false이고, 이후 명령은 `bad_request` |
+| `<섹션>.servo_id` | `StsServo` | 서보 ID (0~253). 서보마다 섹션이 하나씩 있고, 섹션 이름은 서보를 쓰는 쪽이 생성자에 준다 (로봇팔은 관절마다 `joint<n>`). 없거나 틀리면 `begin()`이 false이고, 이후 명령은 `bad_request` |
 
 ## Feetech STS 계열 (`StsServo`)
 
@@ -113,7 +113,7 @@ if (stsServo.begin()) {            // 설정을 읽고 서보를 확인해 출�
 
 - **STS 계열과 메모리 표가 같은 모델**: 코드는 그대로 두고 보드에서 확인한다. 부팅 출력의 모델 번호, 1초마다 찍히는 `raw`·`volt`·`temp`가 그럴듯한지, 손으로 돌릴 때 `raw`가 0~4095 안에서 움직이는지 본다
 - **해상도·위치 범위만 다른 Feetech 모델**: `StsServo`의 `stepsPerTurn`·`minPosition`·`maxPosition`을 모델에 따라 바꾼다 (지금은 4096스텝 고정)
-- **메모리 표나 프로토콜이 다른 서보** (Feetech SCS 계열, Dynamixel 등): `PositionServo`를 구현하는 클래스를 `src/driver/`에, 버스가 다르면 그 버스를 `src/io/`에 새로 만든다. 그리고 로봇팔 펌웨어 `Joint`의 서보 멤버(`StsBus`, `StsServo`)를 그것으로 바꾼다. 고칠 곳은 그 멤버를 직접 쓰는 생성자·`begin`·`printStatus`뿐이고, 제어 코드는 바꾸지 않는다. 서보 ID 설정 펌웨어의 `ServoSetup`도 그 버스와 그 서보에 맞는 ID 찾기·바꾸기로 바꾼다. 구현할 것은 아래 여섯 가지다
+- **메모리 표나 프로토콜이 다른 서보** (Feetech SCS 계열, Dynamixel 등): `PositionServo`를 구현하는 클래스를 `src/driver/`에, 버스가 다르면 그 버스를 `src/io/`에 새로 만든다. 그리고 로봇팔 펌웨어에서 `Joint`의 서보 멤버(`StsServo`)와 `Arm`의 버스 멤버(`StsBus`)를 그것으로 바꾼다. 고칠 곳은 그 멤버를 직접 쓰는 곳(`Joint`의 생성자·`begin`·`printStatus`·`servoId`, `Arm`의 생성자·`begin`·`printStatus`와 관절 수 상한)뿐이고, 제어 코드는 바꾸지 않는다. 서보 ID 설정 펌웨어의 `ServoSetup`도 그 버스와 그 서보에 맞는 ID 찾기·바꾸기로 바꾼다. 구현할 것은 아래 여섯 가지다
   - `stepsPerTurn`, `minPosition`, `maxPosition`: 위치 단위와 범위
   - `readState`: 위치 [스텝], 부하 비율, 전압 [V], 온도, 상태 비트
   - `setTorque`, `writeGoal`: 응답으로 적용을 확인한다. 범위 밖 목표는 보내지 않고 `bad_request`
@@ -122,5 +122,5 @@ if (stsServo.begin()) {            // 설정을 읽고 서보를 확인해 출�
 
 ## 아직 하지 않은 것
 
-- 여러 서보를 한 패킷으로 읽고 쓰기(sync read/write): 팔 전체를 구동할 때 넣는다
+- 여러 서보를 한 패킷으로 읽고 쓰기(sync read/write): 지금은 서보마다 따로 읽고 쓴다. 관절이 늘어 제어 주기 안에 다 돌지 못하게 되면 넣는다
 - ID 말고 다른 EEPROM 값 쓰기 (응답 지연, 영점 오프셋 등)
