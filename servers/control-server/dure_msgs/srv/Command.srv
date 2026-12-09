@@ -1,0 +1,16 @@
+# 로봇 노드의 상태를 바꾸는 명령. protocol/node-udp의 Command와 그 응답(Ack)을 옮긴다.
+# 상수의 값은 node.proto의 enum과 같다 (dure_node_link를 빌드할 때 확인한다).
+
+uint8 KIND_TORQUE_ON = 1
+uint8 KIND_TORQUE_OFF = 2
+uint8 KIND_ESTOP_RELEASE = 3
+uint8 kind
+---
+# false: Ack를 받지 못했다. 다시 보내기를 다 했거나, 그 전에 비상정지가 걸려 그만 보냈다.
+# 로봇 노드에 적용됐는지는 알 수 없고, result는 뜻이 없다
+bool acked
+
+uint8 RESULT_OK = 1
+uint8 RESULT_REJECTED = 2   # 지금 상태에서는 할 수 없다
+uint8 RESULT_INVALID = 3    # 명령이 잘못됐다
+uint8 result                # 수신 확인이 아니라 적용 결과

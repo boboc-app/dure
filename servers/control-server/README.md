@@ -1,6 +1,6 @@
 # 제어 서버 (ROS 2)
 
-2026-12-09에 쓴 **초안**이다. ROS 쪽을 어떤 모양으로 만들지와 만드는 순서를 적었고, 구현은 [단계](#단계)를 하나씩 따라가며 한다. 지금은 단계 2까지 만들었다: 로봇 노드가 보낸 State를 ROS 토픽으로 내고, 비상정지를 건다 ([빌드와 실행](#빌드와-실행)). 만들면서 맞지 않는 곳은 고친다.
+2026-12-09에 쓴 **초안**이다. ROS 쪽을 어떤 모양으로 만들지와 만드는 순서를 적었고, 구현은 [단계](#단계)를 하나씩 따라가며 한다. 지금은 단계 3까지 만들었다: 로봇 노드가 보낸 State를 ROS 토픽으로 내고, 비상정지를 걸고, 명령(토크, 비상정지 해제)을 보낸다 ([빌드와 실행](#빌드와-실행)). 만들면서 맞지 않는 곳은 고친다.
 
 제어 서버는 제어용 PC에서 도는 ROS 2 노드들을 묶어 부르는 이름이다. 제어 서버라는 프로그램이 따로 있지는 않다. ROS 노드마다 프로세스가 하나씩 뜨고, 런치 파일이 이들을 한꺼번에 띄운다. 그 가운데 로봇 노드와 [노드 UDP 프로토콜](../../protocol/node-udp/)로 주고받는 **노드 링크**를 먼저 만든다. 원격조작·궤적·데이터 기록·관제 연동은 노드 링크가 내놓는 ROS 인터페이스 위에 올린다.
 
@@ -19,7 +19,7 @@
 
 ## 빌드와 실행
 
-지금은 로봇 노드가 보낸 State가 ROS 토픽으로 나오고, 토픽으로 비상정지를 거는 데까지 볼 수 있다. 로봇팔 펌웨어는 아직 제어 채널을 열지 않으므로, 로봇 노드 자리에는 [가상 로봇 노드](../../tools/#virtual_nodepy)를 둔다.
+지금은 로봇 노드가 보낸 State가 ROS 토픽으로 나오고, 토픽으로 비상정지를 걸고, 서비스로 푸는 데까지 볼 수 있다. 로봇팔 펌웨어는 아직 제어 채널을 열지 않으므로, 로봇 노드 자리에는 [가상 로봇 노드](../../tools/#virtual_nodepy)를 둔다.
 
 Ubuntu 24.04에서 한다 (Windows는 WSL2). [ROS 2 Jazzy의 apt 저장소를 등록](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)한 뒤 설치한다.
 
@@ -51,9 +51,11 @@ ros2 topic list                           # /robot_1/arm/connected, /robot_1/arm
 ros2 topic echo /robot_1/arm/connected    # data: true
 ros2 topic echo /robot_1/arm/state
 
-# 비상정지를 걸고 확인한다
+# 비상정지를 걸고 확인한 뒤 푼다 (kind 3 = ESTOP_RELEASE)
 ros2 topic pub --once /robot_1/estop std_msgs/msg/Empty
-ros2 topic echo --once --field safety_state /robot_1/arm/state    # 4 (ESTOP)
+ros2 topic echo --once --field safety_state /robot_1/arm/state               # 4 (ESTOP)
+ros2 service call /robot_1/arm/command dure_msgs/srv/Command "{kind: 3}"     # acked=True, result=1 (OK)
+ros2 topic echo --once --field safety_state /robot_1/arm/state               # 1 (IDLE)
 ```
 
 노드 링크는 이렇게 찍고(시각은 뺐다), `state`에는 가상 로봇 노드가 보낸 값이 초당 50번 나온다 (`safety_state: 1`은 IDLE).
@@ -62,6 +64,7 @@ ros2 topic echo --once --field safety_state /robot_1/arm/state    # 4 (ESTOP)
 [INFO] [robot_1.arm]: robot_id=1, 로봇 노드 127.0.0.1:47000
 [INFO] [robot_1.arm]: 로봇 노드와 연결됐다 (State 수신)
 [WARN] [robot_1.arm]: 비상정지: EStop을 보낸다
+[INFO] [robot_1.arm]: Command COMMAND_KIND_ESTOP_RELEASE(3): ACK_RESULT_OK
 ```
 
 ```
@@ -87,7 +90,8 @@ positions:
 | 링크를 `-p robot_id:=2`로 띄운다 | 가상 로봇 노드가 `버림 wrong_robot=...`으로 세고 State를 보내지 않는다. 링크는 연결되지 않는다 |
 | 같은 로봇에 로봇 노드를 하나 더 붙인다: `python tools/virtual_node.py --port 47001 --robot-id 2 --joints 2`와 `ros2 run dure_node_link node_link --ros-args -r __ns:=/robot_1 -r __node:=base -p robot_id:=2 -p host:=127.0.0.1 -p port:=47001` | `/robot_1/base/state`가 따로 나온다 (관절 2개). 같은 실행 파일을 하나 더 띄운 것뿐이다 |
 | 링크가 둘인 채로 비상정지를 건다: `ros2 topic pub --once -w 2 /robot_1/estop std_msgs/msg/Empty` | 두 링크가 저마다 EStop을 보내 두 로봇 노드가 모두 ESTOP이 된다. 네임스페이스가 다른 로봇(`/robot_2`)은 그대로다. `-w 2`는 구독자 둘이 다 붙은 뒤에 발행하라는 뜻이다 |
-| ESTOP을 푼다 | 해제 명령은 단계 3에서 만든다. 지금은 가상 로봇 노드를 다시 시작한다 |
+| 가상 로봇 노드를 끈 채 `command`를 부른다 | 약 0.6초 뒤 `acked=False`로 응답한다. 그동안 링크는 같은 cmd_id로 11번 보낸다 |
+| 없는 종류로 부른다 (`"{kind: 9}"`) | 로봇 노드가 INVALID로 답한다 (`acked=True, result=3`) |
 | `robot_id`나 `host`를 빼고 띄운다 | `시작하지 못했다: 파라미터 robot_id: 1 이상의 정수가 필요하다`를 찍고 끝난다 |
 
 ## 결정
@@ -124,7 +128,7 @@ robots/arm/ros/              (이후) 로봇팔 전용 ROS 패키지: 관절 이
 
 ## ROS 인터페이스
 
-지금 있는 것은 `state`, `connected`, `estop`이다. 나머지는 [단계](#단계)에 따라 더하고, `dure_msgs`의 인터페이스도 그때 더한다.
+지금 있는 것은 `state`, `connected`, `estop`, `command`다. 나머지는 [단계](#단계)에 따라 더하고, `dure_msgs`의 인터페이스도 그때 더한다.
 
 이름은 링크 ROS 노드의 것이다 (코드에서는 `~/state`, 실제 이름은 `/robot_1/arm/state`). `estop`과 `joint_states`만 로봇의 것이다 (`/robot_1/estop`). 한 로봇의 링크들이 같은 토픽을 쓴다.
 
@@ -158,7 +162,7 @@ uint32 duration_ms          # 보간 시간 (발행 주기의 약 1.5배)
 # srv/Command.srv
 uint8 kind                  # KIND_* 상수 (TORQUE_ON, TORQUE_OFF, ESTOP_RELEASE)
 ---
-bool acked                  # false: 재전송을 다 하도록 Ack가 오지 않았다
+bool acked                  # false: Ack를 받지 못했다 (다시 보내기를 다 했거나, 비상정지가 걸려 그만 보냈다)
 uint8 result                # RESULT_* 상수 (OK, REJECTED, INVALID)
 
 # action/MoveTo.action
@@ -172,7 +176,9 @@ float32[] positions         # 지금 위치 [rad]
 
 - `estop`을 토픽으로 둔 이유: 프로토콜의 EStop에는 Ack가 없다. 걸렸는지는 `state`의 `safety_state`로 본다
 - `estop`을 받았을 때 끊겨 있던 로봇 노드에는 닿지 않는다. 링크는 경고만 남기고, 다시 붙어도 다시 보내지 않는다 ([아직 정하지 않은 것](#아직-정하지-않은-것))
-- `command`는 Ack가 오거나 재전송을 다 할 때까지 기다렸다가 응답한다 (임시값으로 최대 0.5초)
+- `command`는 Ack가 오거나 재전송을 다 할 때까지 기다렸다가 응답한다 (임시값으로 약 0.6초: 처음 한 번에 50 ms 간격으로 10번 더). 여러 개가 겹쳐 오면 온 순서대로 하나씩 보내므로 뒤의 것은 그만큼 더 기다린다
+- `kind`가 맞는 값인지는 링크가 보지 않는다. 그대로 보내고 로봇 노드의 판단(INVALID)을 돌려준다
+- 비상정지가 걸리면 그때까지 끝나지 않은 `command`는 `acked = false`로 끝난다. 줄에 남아 있던 ESTOP_RELEASE가 뒤늦게 나가 비상정지를 푸는 일을 막는다. 비상정지 뒤에 부른 `command`는 EStop을 다 보낸 다음에 나간다
 - `joint_states`는 `position`만 채운다. `loads`는 토크가 아니라 비율이라 `effort`에 넣지 않는다. `joint_names`의 수가 State의 관절 수와 다르면 내지 않는다. 메시지 하나에는 그 로봇 노드의 관절만 들어 있고, 관절 이름은 한 로봇 안에서 겹치지 않아야 한다
 - ESTOP 해제와 토크는 `command`라서 로봇 노드마다 따로 보낸다. 거는 것만 로봇 단위다
 - 표준 액션(`control_msgs/action/FollowJointTrajectory`)은 쓰지 않는다. 점 하나만 받는 반쪽 구현이 되기 때문이다. ros2_control을 얹을 때 함께 들어온다
@@ -187,14 +193,14 @@ float32[] positions         # 지금 위치 [rad]
 
 ## 링크가 맡는 전송 규칙
 
-프로토콜의 [전송 규칙](../../protocol/node-udp/#전송-규칙-메시지-타입--부류-코드의-매핑-표로-관리)에서 제어 서버 쪽 몫이다. 모두 `NodeLink` 안에 둔다. 지금은 Heartbeat·EStop 송신과 State 수신, 수신 검사가 있다.
+프로토콜의 [전송 규칙](../../protocol/node-udp/#전송-규칙-메시지-타입--부류-코드의-매핑-표로-관리)에서 제어 서버 쪽 몫이다. 모두 `NodeLink` 안에 둔다. 지금은 Heartbeat·EStop·Command 송신과 State·Ack 수신, 수신 검사가 있다 (StreamSetpoint와 MoveTo는 아직 없다).
 
 | 부류 | 링크가 하는 일 |
 |---|---|
 | Stream (송신) | Heartbeat는 다른 패킷을 보내지 않은 채 주기가 지나면 보낸다. StreamSetpoint는 `stream_setpoint`를 받는 대로 보낸다 |
 | Stream (수신) | State를 받아 올린다. 정해 둔 시간 동안 State가 없으면 끊긴 것으로 본다 |
-| Reliable | cmd_id를 매기고(MoveTo와 Command가 같은 번호 공간), Ack가 올 때까지 다시 보낸다. 횟수를 넘기면 "Ack 없음" |
-| EStop | 받는 즉시 한 번, 이어서 짧은 간격으로 몇 번 더 보낸다 (모두 5번, 10 ms 간격). 보내는 중에 또 받으면 처음부터 다시 센다 |
+| Reliable | cmd_id를 매기고(MoveTo와 Command가 같은 번호 공간), Ack가 올 때까지 다시 보낸다. 횟수를 넘기면 "Ack 없음". 한 번에 하나씩, 요청받은 순서대로 보낸다. 다시 보낼 때 cmd_id는 그대로이고 seq만 새로 매긴다. 기다리는 명령이 아닌 Ack는 버린다 |
+| EStop | 받는 즉시 한 번, 이어서 짧은 간격으로 몇 번 더 보낸다 (모두 5번, 10 ms 간격). 보내는 중에 또 받으면 처음부터 다시 센다. 다 보낼 때까지 다른 패킷은 보내지 않고, 끝나지 않은 Reliable 명령은 버린다 |
 
 수신 검사는 로봇 노드와 같은 순서로 한다: 길이 → CRC-32 → 디코딩 → `version`·`robot_id` → 방향(State, Ack만). 버린 데이터그램은 사유별로 센다.
 
@@ -208,7 +214,7 @@ float32[] positions         # 지금 위치 [rad]
 | `joint_names` | (없음) | 이 로봇 노드의 관절 이름 목록. 로봇 종류의 ROS 패키지가 준다 (단계 6에서 더한다) |
 | `heartbeat_period_ms` | 100 | 임시값 |
 | `link_timeout_ms` | 500 | 임시값 |
-| `retry_interval_ms`, `retry_count` | 50, 10 | Reliable 재전송. 임시값 (단계 3에서 더한다) |
+| `retry_interval_ms`, `retry_count` | 50, 10 | Reliable: Ack가 없을 때 다시 보내는 간격과 횟수 (처음 보낸 것은 세지 않는다). 임시값 |
 
 ## 프로토콜에서 미정이라 가정한 것
 
@@ -220,6 +226,8 @@ float32[] positions         # 지금 위치 [rad]
 | `robot_id` | 로봇이 아니라 로봇 노드(칩)마다 다른 번호다. 로봇 번호와 부위는 프로토콜에 없고, 제어 서버의 런치가 정한다 |
 | 배열의 자리 | `targets`·`positions`의 n번째는 로봇 노드 설정의 n번째 관절(`[joint<n>]`)이다. `joint_names`도 같은 순서다 |
 | seq | 링크는 1부터 올려 보낸다. 받은 State의 seq로 걸러내는 일은 재시작 처리를 정한 뒤 넣는다 (펌웨어와 같다) |
+| 중복 판정 | 로봇 노드는 마지막으로 적용한 cmd_id 하나와 그 Ack만 기억한다. 그래서 링크는 Reliable 명령을 겹쳐 보내지 않는다 |
+| cmd_id의 시작값 | 링크를 띄울 때마다 다른 값(시각으로 만든 값)에서 시작한다. 로봇 노드는 링크가 재시작해도 앞선 cmd_id를 기억하므로, 1부터 다시 매기면 새 명령이 재전송으로 보여 적용되지 않을 수 있다 (`tools`와 같은 방식) |
 | EStop을 보내는 횟수와 간격 | 프로토콜은 "여러 번 연달아"까지만 정했다. 5번, 10 ms 간격으로 둔다 (`tools`의 예시와 같은 값) |
 | 포트, 주기, 타임아웃 | 위 파라미터의 임시값 |
 
@@ -231,7 +239,7 @@ float32[] positions         # 지금 위치 [rad]
 |---|---|---|---|
 | 1 | 패키지 뼈대(`dure_msgs`, `dure_node_link`)와 빌드. Heartbeat 송신, State 수신 → `state`, `connected` | State 송신 | 만듦 (가상 로봇 노드로 확인) |
 | 2 | `estop` | EStop 수신 → ESTOP 고정 | 만듦 (가상 로봇 노드로 확인) |
-| 3 | Reliable 전송, `command` | Command 처리, Ack 송신 | |
+| 3 | Reliable 전송, `command` | Command 처리, Ack 송신 | 만듦 (가상 로봇 노드로 확인) |
 | 4 | `stream_setpoint` | StreamSetpoint 처리 | |
 | 5 | `move_to` | MoveTo 처리, `cmd_status` 보고 | |
 | 6 | `joint_states`, 로봇팔 ROS 패키지 (관절 이름, 런치, 로봇팔의 URDF) | | |
@@ -241,7 +249,7 @@ float32[] positions         # 지금 위치 [rad]
 ## 아직 정하지 않은 것
 
 - MoveTo 취소: 프로토콜에 정지 명령이 없다. 지금 위치로 새 MoveTo를 보낼지, Command 종류를 더할지
-- 링크가 재시작해 cmd_id가 처음으로 돌아갔을 때: 로봇 노드가 새 명령을 옛 명령의 재전송으로 보고 적용하지 않을 수 있다 (`tools`는 시각으로 만든 값에서 시작한다). 프로토콜의 seq 재시작 문제와 함께 정한다
+- 링크가 재시작했을 때의 cmd_id: 지금은 시각으로 만든 값에서 시작해 앞선 번호와 겹치지 않게만 했다. 프로토콜의 seq 재시작 문제와 함께 정한다
 - 도달 판정의 허용 오차와 기다리는 시간
 - 로봇 노드의 주소를 아는 방법 (지금은 파라미터로 IP를 준다)
 - 명령을 내는 쪽이 여럿일 때의 중재 (원격조작, 정책, MoveTo)

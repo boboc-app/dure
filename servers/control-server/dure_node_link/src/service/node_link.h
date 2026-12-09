@@ -5,14 +5,17 @@
 //
 // - 다른 패킷을 보내지 않은 채 Heartbeat 주기가 지나면 Heartbeat를 보낸다
 // - 비상정지는 EStop을 바로 한 번 보내고, 잃어버릴 것에 대비해 짧은 간격으로 몇 번 더 보낸다 (Ack가 없다)
+// - Reliable 명령(지금은 Command)은 cmd_id를 매겨 보내고, Ack가 올 때까지 다시 보낸다.
+//   로봇 노드는 마지막 cmd_id 하나로 재전송을 가려내므로, 한 번에 하나씩 순서대로 보낸다
 // - 받은 데이터그램을 검사·디코딩해 State만 넘긴다. 정해 둔 시간 동안 State가 없으면 끊긴 것으로 본다
-// - 로봇 노드는 마지막으로 받은 유효한 패킷의 출발 주소로 State를 보낸다고 가정한다 (프로토콜 미정).
+// - 로봇 노드는 마지막으로 받은 유효한 패킷의 출발 주소로 State·Ack를 보낸다고 가정한다 (프로토콜 미정).
 //   그래서 소켓 하나로 보내고 받고, 로봇 노드 하나에 링크는 하나만 붙인다
 // 시각은 부르는 쪽이 단조 시계로 준다.
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <utility>
@@ -26,6 +29,16 @@ struct NodeLinkConfig {
   uint16_t port = 0;     // 로봇 노드가 받는 UDP 포트
   std::chrono::milliseconds heartbeatPeriod{0};
   std::chrono::milliseconds linkTimeout{0};
+  std::chrono::milliseconds retryInterval{0};  // Reliable: Ack가 없으면 다시 보내는 간격
+  int retryCount = 0;                          // Reliable: 다시 보내는 횟수 (처음 보낸 것은 세지 않는다)
+};
+
+// Reliable 명령 하나가 끝난 결과
+struct ReliableResult {
+  uint32_t cmdId = 0;
+  // false: Ack를 받지 못했다. 다시 보내기를 다 했거나, 그 전에 비상정지가 걸려 그만 보냈다 (result는 뜻이 없다)
+  bool acked = false;
+  dure::node::v1::AckResult result = dure::node::v1::ACK_RESULT_UNSPECIFIED;
 };
 
 class NodeLink {
@@ -37,14 +50,22 @@ class NodeLink {
   // 로봇 노드 주소로 UDP 소켓을 연다. 실패하면 error에 이유를 채우고 false
   bool begin(std::string& error);
 
-  // 계속 부른다. 보낼 때가 된 것(남은 EStop, Heartbeat)을 보낸다
+  // 계속 부른다. 보낼 때가 된 것(남은 EStop, Reliable 명령, Heartbeat)을 보낸다
   void update(Clock::time_point now);
 
   // 비상정지를 건다. EStop을 바로 한 번 보내고, 나머지는 update()가 간격을 두고 보낸다.
+  // 아직 끝나지 않은 Reliable 명령은 버린다 (결과는 acked = false). 이 뒤에 요청한 명령은 EStop을 다 보낸 뒤에 나간다.
   // 걸렸는지는 State의 safety_state로 본다. 해제는 Command(ESTOP_RELEASE)로만 한다
   void estop(Clock::time_point now);
 
-  // 대기 중인 데이터그램을 읽어 State가 담긴 유효한 패킷 하나를 out에 채운다.
+  // Command를 보낼 줄에 세우고, 매긴 cmd_id를 돌려준다. 보내는 일은 update()가 한다.
+  // 결과는 Ack가 오거나 다시 보내기를 다 한 뒤 takeResult()로 나온다
+  uint32_t command(dure::node::v1::CommandKind kind);
+
+  // 끝난 Reliable 명령의 결과를 하나 꺼낸다. 없으면 false
+  bool takeResult(ReliableResult& out);
+
+  // 대기 중인 데이터그램을 읽어 State가 담긴 유효한 패킷 하나를 out에 채운다. Ack는 안에서 처리한다.
   // 무효한 데이터그램은 버리고 다음 것을 본다. 대기 중인 것이 없으면 false
   bool receive(Envelope& out, Clock::time_point now);
 
@@ -56,12 +77,24 @@ class NodeLink {
   uint32_t count(DecodeResult result) const { return counts_[size_t(result)]; }
 
  private:
+  struct Reliable {
+    uint32_t cmdId = 0;
+    Envelope envelope;
+  };
+
   void send(Envelope& envelope, Clock::time_point now);
+  void updateReliable(Clock::time_point now);
+  void finishReliable(bool acked, dure::node::v1::AckResult result);
 
   NodeLinkConfig config_;
   UdpSocket socket_;
-  uint32_t seq_ = 0;       // 보낸 패킷의 seq. 1부터 올린다
+  uint32_t seq_ = 0;        // 보낸 패킷의 seq. 1부터 올린다
   int estopRemaining_ = 0;  // 더 보낼 EStop 수
+  uint32_t nextCmdId_ = 1;  // MoveTo와 Command가 함께 쓰는 번호 (0 = 없음)
+  std::deque<Reliable> reliable_;      // 맨 앞이 지금 보내고 Ack를 기다리는 것
+  int reliableSends_ = 0;              // 맨 앞 것을 보낸 횟수
+  Clock::time_point reliableSentAt_;   // 맨 앞 것을 마지막으로 보낸 시각
+  std::deque<ReliableResult> results_;  // 끝났지만 아직 꺼내 가지 않은 결과
   std::optional<Clock::time_point> lastSentAt_;
   std::optional<Clock::time_point> lastStateAt_;
   std::string packet_;                 // 보낼 데이터그램

@@ -69,12 +69,14 @@ python tools/send_node_packet.py 192.168.0.42 estop --count 5 --interval-ms 10
 
 ## virtual_node.py
 
-로봇 노드(펌웨어) 자리에 서는 가상 로봇 노드. 실물 없이 [제어 서버](../servers/control-server/)의 노드 링크를 띄워 볼 때 쓴다. 지금은 제어 서버의 [단계](../servers/control-server/#단계) 2까지에 필요한 만큼만 한다.
+로봇 노드(펌웨어) 자리에 서는 가상 로봇 노드. 실물 없이 [제어 서버](../servers/control-server/)의 노드 링크를 띄워 볼 때 쓴다. 지금은 제어 서버의 [단계](../servers/control-server/#단계) 3까지에 필요한 만큼만 한다.
 
 - 받은 데이터그램을 펌웨어와 같은 순서로 검사하고(길이 → CRC-32 → 디코딩 → `version` → `robot_id` → 방향), 받은 것은 메시지별로, 버린 것은 사유별로 세어 바뀌면 1초마다 출력한다
 - 유효한 패킷을 받으면 그 출발 주소로 State를 주기적으로 보낸다. 값은 고정이다: 위치는 관절 순서대로 0.1, 0.2, ... rad, 온도 25, `safety_state`는 IDLE
-- EStop을 받으면 `safety_state`를 ESTOP으로 고정한다. 해제(Command)는 아직 처리하지 않으므로 다시 시작해야 풀린다
-- 나머지 명령(MoveTo, StreamSetpoint, Command)은 세기만 한다. 내용을 검사하거나 실행하지 않고 Ack도 보내지 않는다
+- EStop을 받으면 `safety_state`를 ESTOP으로 고정한다
+- Command를 받으면 적용하고 Ack를 보낸다. ESTOP_RELEASE는 ESTOP을 풀어 IDLE로 돌린다. 토크는 흉내 내지 않아서 TORQUE_ON·OFF에는 OK만 답한다. 모르는 종류에는 INVALID로 답한다
+- 같은 cmd_id의 Command가 또 오면 재전송으로 보고, 다시 적용하지 않고 기억해 둔 Ack만 다시 보낸다 (마지막 cmd_id 하나만 기억한다)
+- 나머지 명령(MoveTo, StreamSetpoint)은 세기만 한다. 내용을 검사하거나 실행하지 않고 Ack도 보내지 않는다
 
 ```bash
 python tools/virtual_node.py [옵션]
@@ -93,12 +95,17 @@ python tools/virtual_node.py [옵션]
 python tools/virtual_node.py                                        # 터미널 1
 python tools/send_node_packet.py 127.0.0.1 heartbeat                # 터미널 2
 python tools/send_node_packet.py 127.0.0.1 heartbeat --bad-crc
+python tools/send_node_packet.py 127.0.0.1 estop
+python tools/send_node_packet.py 127.0.0.1 command estop-release --count 3    # 같은 cmd_id로 3번
 ```
+
+송신기는 실행할 때마다 다른 포트에서 보내므로 "제어 서버 ..." 줄이 그때마다 찍힌다 (아래에서는 뺐다).
 
 ```
 [virtual] robot_id=1, 관절 6개, UDP 47000번 포트에서 수신
-[virtual] 제어 서버 127.0.0.1:44281 → State를 그리로 보낸다
-[virtual] 받음 heartbeat=1 | 버림 bad_crc=1 | State 보냄 25
+[virtual] EStop을 받았다 → ESTOP 고정
+[virtual] Command COMMAND_KIND_ESTOP_RELEASE (cmd_id=1495276257) → ACK_RESULT_OK: ESTOP을 풀었다
+[virtual] 받음 heartbeat=1 estop=1 command=3 | 버림 bad_crc=1 | 보냄 state=26 ack=3
 ```
 
 로봇 여러 대를 흉내 낼 때는 포트와 `--robot-id`를 달리해 여러 개 띄운다.

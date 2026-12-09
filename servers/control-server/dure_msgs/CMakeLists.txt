@@ -8,6 +8,7 @@ find_package(std_msgs REQUIRED)
 # 인터페이스는 그것을 쓰는 단계를 만들 때 더한다 (servers/control-server/README.md의 단계)
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/NodeState.msg"
+  "srv/Command.srv"
   DEPENDENCIES std_msgs
 )
 

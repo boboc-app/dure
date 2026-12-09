@@ -4,8 +4,10 @@
 지금은 제어 서버의 노드 링크를 확인하는 데 필요한 만큼만 한다.
 - 받은 데이터그램을 펌웨어와 같은 순서로 검사하고 결과별로 센다
 - 유효한 패킷을 받으면 그 출발 주소를 기억해, 그리로 State를 주기적으로 보낸다
-- EStop을 받으면 안전 상태를 ESTOP으로 고정한다. 해제(Command)는 아직 처리하지 않으므로 다시 시작해야 풀린다
-나머지 명령(MoveTo, StreamSetpoint, Command)은 받아서 세기만 한다. 관절은 움직이지 않고 안전 상태는 IDLE에서 시작한다.
+- EStop을 받으면 안전 상태를 ESTOP으로 고정한다
+- Command를 받으면 적용하고 Ack를 보낸다. 같은 cmd_id가 또 오면 재전송으로 보고, 다시 적용하지 않고 Ack만 다시 보낸다.
+  ESTOP_RELEASE는 ESTOP을 풀어 IDLE로 돌린다. 토크는 흉내 내지 않는다 (TORQUE_ON·OFF는 OK만 답한다)
+나머지 명령(MoveTo, StreamSetpoint)은 받아서 세기만 한다. 관절은 움직이지 않고 안전 상태는 IDLE에서 시작한다.
 """
 
 from __future__ import annotations
@@ -48,6 +50,26 @@ def make_state(pb, joints: int):
         servo_errors=[0] * joints,
         safety_state=pb.SAFETY_STATE_IDLE,
     )
+
+
+def apply_command(pb, state, kind: int):
+    """Command를 적용한다. (AckResult, 한 일)"""
+    if kind == pb.COMMAND_KIND_ESTOP_RELEASE:
+        if state.safety_state != pb.SAFETY_STATE_ESTOP:
+            return pb.ACK_RESULT_OK, "ESTOP이 아니어서 그대로다"
+        state.safety_state = pb.SAFETY_STATE_IDLE
+        return pb.ACK_RESULT_OK, "ESTOP을 풀었다"
+    if kind in (pb.COMMAND_KIND_TORQUE_ON, pb.COMMAND_KIND_TORQUE_OFF):
+        return pb.ACK_RESULT_OK, "토크는 흉내 내지 않는다"
+    return pb.ACK_RESULT_INVALID, "모르는 kind다"
+
+
+def enum_name(enum, value: int) -> str:
+    """enum 값의 이름. 모르는 값이면 숫자 그대로"""
+    try:
+        return enum.Name(value)
+    except ValueError:
+        return str(value)
 
 
 def format_counts(counts: Counter) -> str:
@@ -107,13 +129,30 @@ def main() -> int:
     period_s = 1.0 / args.state_hz
     start = time.monotonic()
     peer = None  # State를 보낼 주소: 마지막으로 받은 유효한 패킷의 출발 주소
+    last_command = None  # 마지막으로 적용한 Command의 (cmd_id, AckResult). 같은 cmd_id가 또 오면 재전송이다
     seq = 0
     received = Counter()  # 유효한 패킷, 메시지별
     dropped = Counter()  # 버린 데이터그램, 사유별
-    sent = 0
+    sent = Counter()  # 보낸 패킷, 메시지별
     next_state = start
     next_report = start + REPORT_INTERVAL_S
-    reported = ({}, {}, 0)  # 마지막으로 출력한 누적 수
+    reported = ({}, {}, {})  # 마지막으로 출력한 누적 수
+
+    def send(address, **body) -> None:
+        nonlocal seq
+        seq += 1
+        envelope = pb.Envelope(
+            version=PROTOCOL_VERSION,
+            robot_id=args.robot_id,
+            seq=seq,
+            timestamp_us=int((time.monotonic() - start) * 1_000_000),  # 부팅 후 경과 시간
+            **body,
+        )
+        sock.sendto(encode_packet(envelope), address)
+        sent[envelope.WhichOneof("body")] += 1
+
+    def summary() -> str:
+        return f"받음 {format_counts(received)} | 버림 {format_counts(dropped)} | 보냄 {format_counts(sent)}"
 
     try:
         while True:
@@ -129,42 +168,42 @@ def main() -> int:
                 else:
                     body = envelope.WhichOneof("body")
                     received[body] += 1
-                    if body == "estop" and state.safety_state != pb.SAFETY_STATE_ESTOP:
-                        state.safety_state = pb.SAFETY_STATE_ESTOP
-                        print("[virtual] EStop을 받았다 → ESTOP 고정 (다시 시작해야 풀린다)")
                     if address != peer:
                         print(f"[virtual] 제어 서버 {address[0]}:{address[1]} → State를 그리로 보낸다")
                         peer = address
                         next_state = time.monotonic()
+                    if body == "estop" and state.safety_state != pb.SAFETY_STATE_ESTOP:
+                        state.safety_state = pb.SAFETY_STATE_ESTOP
+                        print("[virtual] EStop을 받았다 → ESTOP 고정")
+                    elif body == "command":
+                        command = envelope.command
+                        if last_command is None or command.cmd_id != last_command[0]:
+                            ack_result, note = apply_command(pb, state, command.kind)
+                            last_command = (command.cmd_id, ack_result)
+                            print(
+                                f"[virtual] Command {enum_name(pb.CommandKind, command.kind)} (cmd_id={command.cmd_id})"
+                                f" → {enum_name(pb.AckResult, ack_result)}: {note}"
+                            )
+                        # 재전송이면 다시 적용하지 않고 기억해 둔 결과만 다시 보낸다
+                        send(address, ack=pb.Ack(cmd_id=command.cmd_id, result=last_command[1]))
 
             now = time.monotonic()
             if peer and now >= next_state:
-                seq += 1
-                envelope = pb.Envelope(
-                    version=PROTOCOL_VERSION,
-                    robot_id=args.robot_id,
-                    seq=seq,
-                    timestamp_us=int((now - start) * 1_000_000),  # 부팅 후 경과 시간
-                    state=state,
-                )
-                sock.sendto(encode_packet(envelope), peer)
-                sent += 1
+                send(peer, state=state)
                 next_state = max(next_state + period_s, now)  # 밀렸으면 몰아서 보내지 않는다
 
             if now >= next_report:
                 next_report = now + REPORT_INTERVAL_S
-                snapshot = (dict(received), dict(dropped), sent)
+                snapshot = (dict(received), dict(dropped), dict(sent))
                 if snapshot != reported:  # 바뀌었을 때만 출력한다
                     reported = snapshot
-                    print(
-                        f"[virtual] 받음 {format_counts(received)} | 버림 {format_counts(dropped)} | State 보냄 {sent}"
-                    )
+                    print(f"[virtual] {summary()}")
     except KeyboardInterrupt:
         pass
     finally:
         sock.close()
 
-    print(f"[virtual] 끝: 받음 {format_counts(received)} | 버림 {format_counts(dropped)} | State 보냄 {sent}")
+    print(f"[virtual] 끝: {summary()}")
     return 0
 
 

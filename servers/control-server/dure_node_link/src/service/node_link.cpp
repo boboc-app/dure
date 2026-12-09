@@ -2,16 +2,26 @@
 
 namespace {
 
+namespace pb = dure::node::v1;
+
 // EStop을 보내는 횟수와 간격. 프로토콜은 "여러 번 연달아"까지만 정했다 (임시값)
 constexpr int kEstopSendCount = 5;
 constexpr auto kEstopInterval = std::chrono::milliseconds(10);
 
 }  // namespace
 
-bool NodeLink::begin(std::string& error) { return socket_.open(config_.host, config_.port, error); }
+bool NodeLink::begin(std::string& error) {
+  // cmd_id는 실행할 때마다 다른 값에서 시작한다 (tools와 같은 방식). 로봇 노드는 마지막 cmd_id를 기억해
+  // 같은 번호를 재전송으로 보므로, 링크만 다시 시작해 1부터 매기면 새 명령이 적용되지 않을 수 있다
+  const auto sinceEpoch = std::chrono::system_clock::now().time_since_epoch();
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(sinceEpoch).count();
+  nextCmdId_ = uint32_t(ms % UINT32_MAX) + 1;
+  return socket_.open(config_.host, config_.port, error);
+}
 
 void NodeLink::update(Clock::time_point now) {
   if (estopRemaining_ > 0) {
+    // EStop을 다 보낼 때까지 다른 것은 보내지 않는다. 뒤따라온 ESTOP_RELEASE가 남은 EStop에 다시 걸리지 않게 한다
     if (now - *lastSentAt_ < kEstopInterval) return;
     --estopRemaining_;
     Envelope envelope;
@@ -19,6 +29,7 @@ void NodeLink::update(Clock::time_point now) {
     send(envelope, now);
     return;
   }
+  updateReliable(now);
   if (lastSentAt_ && now - *lastSentAt_ < config_.heartbeatPeriod) return;
   Envelope envelope;
   envelope.mutable_heartbeat();
@@ -26,10 +37,30 @@ void NodeLink::update(Clock::time_point now) {
 }
 
 void NodeLink::estop(Clock::time_point now) {
+  // 먼저 요청된 Reliable 명령은 그만 보낸다. 남겨 두면 줄에 있던 ESTOP_RELEASE가 이 비상정지를 풀 수 있다
+  while (!reliable_.empty()) finishReliable(false, pb::ACK_RESULT_UNSPECIFIED);
   estopRemaining_ = kEstopSendCount - 1;  // 진행 중이던 것이 있으면 처음부터 다시 센다
   Envelope envelope;
   envelope.mutable_estop();
   send(envelope, now);
+}
+
+uint32_t NodeLink::command(pb::CommandKind kind) {
+  Reliable reliable;
+  reliable.cmdId = nextCmdId_++;
+  if (nextCmdId_ == 0) nextCmdId_ = 1;
+  pb::Command* command = reliable.envelope.mutable_command();
+  command->set_cmd_id(reliable.cmdId);
+  command->set_kind(kind);
+  reliable_.push_back(std::move(reliable));
+  return reliable_.back().cmdId;
+}
+
+bool NodeLink::takeResult(ReliableResult& out) {
+  if (results_.empty()) return false;
+  out = results_.front();
+  results_.pop_front();
+  return true;
 }
 
 bool NodeLink::receive(Envelope& out, Clock::time_point now) {
@@ -39,7 +70,12 @@ bool NodeLink::receive(Envelope& out, Clock::time_point now) {
     const DecodeResult result = decodePacket(buf_, length, config_.robotId, out);
     ++counts_[size_t(result)];
     if (result != DecodeResult::kOk) continue;
-    if (out.body_case() != Envelope::kState) continue;  // Ack는 Reliable 전송을 넣을 때 처리한다
+    if (out.body_case() == Envelope::kAck) {
+      // 기다리는 명령의 Ack만 받는다. 이미 끝난 명령의 Ack(늦게 왔거나 재전송에 대한 것)는 버린다
+      const bool waiting = !reliable_.empty() && reliableSends_ > 0;
+      if (waiting && out.ack().cmd_id() == reliable_.front().cmdId) finishReliable(true, out.ack().result());
+      continue;
+    }
     lastStateAt_ = now;
     return true;
   }
@@ -48,6 +84,31 @@ bool NodeLink::receive(Envelope& out, Clock::time_point now) {
 
 bool NodeLink::connected(Clock::time_point now) const {
   return lastStateAt_ && now - *lastStateAt_ < config_.linkTimeout;
+}
+
+// 맨 앞 Reliable 명령을 보낸다. Ack가 없으면 간격을 두고 다시 보내고, 횟수를 다 채우면 Ack를 받지 못한 것으로 끝낸다
+void NodeLink::updateReliable(Clock::time_point now) {
+  if (reliable_.empty()) return;
+  if (reliableSends_ > 0) {
+    if (now - reliableSentAt_ < config_.retryInterval) return;
+    if (reliableSends_ > config_.retryCount) {
+      finishReliable(false, pb::ACK_RESULT_UNSPECIFIED);
+      if (reliable_.empty()) return;
+    }
+  }
+  send(reliable_.front().envelope, now);  // 다시 보낼 때도 cmd_id는 그대로이고 seq만 새로 매긴다
+  ++reliableSends_;
+  reliableSentAt_ = now;
+}
+
+void NodeLink::finishReliable(bool acked, pb::AckResult result) {
+  ReliableResult finished;
+  finished.cmdId = reliable_.front().cmdId;
+  finished.acked = acked;
+  finished.result = result;
+  results_.push_back(finished);
+  reliable_.pop_front();
+  reliableSends_ = 0;
 }
 
 // 봉투를 채워 보낸다. 보내지 못해도 따로 다시 보내지 않는다 (Heartbeat는 다음 주기에 또 보낸다)
