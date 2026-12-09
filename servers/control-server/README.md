@@ -1,0 +1,168 @@
+# 제어 서버 (ROS 2)
+
+2026-12-09에 쓴 **초안**이다. 코드는 아직 없다. ROS 쪽을 어떤 모양으로 만들지와 만드는 순서를 적었고, 구현은 [단계](#단계)를 하나씩 따라가며 한다. 만들면서 맞지 않는 곳은 고친다.
+
+제어 서버는 ROS 2 노드들의 모음이다. 그 가운데 로봇 노드와 [노드 UDP 프로토콜](../../protocol/node-udp/)로 주고받는 **노드 링크**를 먼저 만든다. 원격조작·궤적·데이터 기록·관제 연동은 노드 링크가 내놓는 ROS 인터페이스 위에 올린다.
+
+> "노드"가 두 가지다. 이 문서에서 **로봇 노드**는 ESP32 펌웨어이고, **ROS 노드**는 ROS 2의 실행 단위다.
+
+```
+(이후) 원격조작 · ML 정책 · 관제 브리지 · 기록
+     │ move_to, stream_setpoint, command, estop        ▲ state, joint_states, connected
+     ▼                                                 │
+/robot_1/node_link ──── UDP (node-udp) ────▶ 로봇 노드 1
+/robot_2/node_link ──── UDP ───────────────▶ 로봇 노드 2 (가상 로봇도 같다)
+```
+
+## 결정
+
+| 항목 | 결정 | 이유 |
+|---|---|---|
+| 링크의 단위 | 로봇 노드 1대에 링크 ROS 노드 1개. 네임스페이스는 `robot_<robot_id>` | 로봇 1대부터 완성하는 순서에 맞다. 여러 대는 같은 노드를 여러 개 띄우면 되고, 로봇 수가 코드에 들어가지 않는다 |
+| ROS 인터페이스 | 프로토콜 메시지를 그대로 옮긴다 (`dure_msgs`). 관절 수는 배열 길이다 | 서버는 로봇 종류를 몰라야 한다. 프로토콜이 이미 로봇 종류와 무관하게 설계되어 있다 |
+| 표준 메시지 | `joint_states`만 낸다. `state`에서 만들고, 관절 이름은 파라미터로 받는다 | RViz 같은 표준 도구가 쓴다. 관절 이름은 로봇 종류의 것이라 서버 코드에 두지 않는다 |
+| ros2_control | 지금은 쓰지 않는다 | ros2_control은 주기마다 관절 값을 읽고 쓰는 모델이라, 로봇 노드가 보간하는 MoveTo와 Command·EStop·안전 상태가 들어갈 자리가 없다. 궤적 컨트롤러나 MoveIt이 필요해지면 링크 위에 얹는다 |
+| 코드 계층 | 펌웨어와 같이 `io` → `driver` → `service`. ROS(rclcpp)는 `main`만 안다 | [설계 원칙](../../README.md#설계-원칙). 링크의 규칙을 ROS 없이 시험할 수 있다 |
+| 프로토콜 코드 | 빌드할 때 `protocol/node-udp/node.proto`에서 protoc로 만든다 | 생성 코드는 커밋하지 않는다 |
+| ROS 2 배포판 | Jazzy (Ubuntu 24.04의 LTS) 기준 | 배포판마다 거의 같은 것(rclcpp, rclcpp_action, 인터페이스 생성)만 쓰므로 다른 배포판으로 옮기기 쉽다 |
+| 안전 | ROS 쪽은 안전을 보장하지 않는다 | 안전은 로봇 노드가 집행한다. 링크가 죽으면 Heartbeat가 끊겨 로봇 노드가 스스로 TIMEOUT으로 들어간다 |
+
+## 구성
+
+```
+servers/control-server/      로봇 종류와 무관한 ROS 패키지
+  dure_msgs/                 ROS 인터페이스 (msg, srv, action)
+  dure_node_link/            노드 링크 (C++)
+    src/main.cpp             ROS 노드. 파라미터, 토픽·서비스·액션 ↔ NodeLink
+    src/service/node_link    NodeLink: 로봇 노드 1대와의 링크. 소켓을 갖고 전송 규칙을 맡는다
+    src/driver/node_packet   데이터그램 ↔ Envelope (CRC-32, Protobuf)
+    src/io/udp_socket        UDP 소켓
+robots/arm/ros/              (이후) 로봇팔 전용 ROS 패키지: 관절 이름, 런치, URDF
+```
+
+- `dure_node_link`의 계층은 펌웨어 [`network`](../../robots/common/firmware/network/) 라이브러리(`udp_socket` / `node_packet` / `control_channel`)와 짝이다. 로봇 노드의 `ControlChannel` 맞은편이 `NodeLink`다
+- `main`은 `NodeLink`만 안다. 소켓과 패킷 형식은 `NodeLink` 아래에 있고, `NodeLink` 아래로는 ROS에 의존하지 않는다
+- `NodeLink`는 주고받은 내용을 Protobuf 메시지 그대로 올려 준다. ROS 메시지로 바꾸는 일은 `main`이 한다
+- ROS 인터페이스는 제어 서버 안(ROS 노드 사이)의 것이라 `protocol/`이 아니라 여기 둔다. 다만 enum 값은 `node.proto`와 같게 두고, 어긋나면 빌드가 실패하게 한다 (`static_assert`)
+- 빌드는 저장소 루트에서 colcon으로 한다 (`--base-paths servers/control-server`). 산출물(`build/`, `install/`, `log/`)은 이미 `.gitignore`에 있다
+
+## ROS 인터페이스
+
+이름은 링크 ROS 노드의 네임스페이스 기준이다 (예: `/robot_1/state`).
+
+| 이름 | 종류 | 타입 | 프로토콜 |
+|---|---|---|---|
+| `state` | 토픽 (발행) | `dure_msgs/msg/RobotState` | State를 받을 때마다 |
+| `joint_states` | 토픽 (발행) | `sensor_msgs/msg/JointState` | State의 `positions`. `joint_names`가 있을 때만 |
+| `connected` | 토픽 (발행) | `std_msgs/msg/Bool` | 링크 상태가 바뀔 때. 마지막 값을 유지한다 |
+| `estop` | 토픽 (구독) | `std_msgs/msg/Empty` | EStop |
+| `command` | 서비스 | `dure_msgs/srv/Command` | Command → Ack |
+| `stream_setpoint` | 토픽 (구독) | `dure_msgs/msg/Setpoint` | StreamSetpoint |
+| `move_to` | 액션 | `dure_msgs/action/MoveTo` | MoveTo → Ack → State의 `cmd_status` |
+
+```
+# msg/RobotState.msg: State 그대로
+std_msgs/Header header      # stamp = 제어 서버가 받은 시각
+uint32 robot_id
+uint64 node_timestamp_us    # Envelope.timestamp_us (로봇 노드 부팅 후 경과 시간)
+uint8 safety_state          # SAFETY_STATE_* 상수
+uint32 cmd_id               # 추적 중인 MoveTo (0 = 없음)
+uint8 cmd_status            # CMD_STATUS_* 상수
+float32[] positions         # [rad]
+float32[] loads             # -1.0 ~ 1.0
+uint32[] temps_c
+uint32[] servo_errors
+
+# msg/Setpoint.msg: StreamSetpoint 그대로
+float32[] targets           # [rad]
+uint32 duration_ms          # 보간 시간 (발행 주기의 약 1.5배)
+
+# srv/Command.srv
+uint8 kind                  # KIND_* 상수 (TORQUE_ON, TORQUE_OFF, ESTOP_RELEASE)
+---
+bool acked                  # false: 재전송을 다 하도록 Ack가 오지 않았다
+uint8 result                # RESULT_* 상수 (OK, REJECTED, INVALID)
+
+# action/MoveTo.action
+float32[] targets           # [rad]
+uint32 duration_ms
+---
+uint8 outcome               # 도착, 거부(REJECTED), 무효(INVALID), Ack 없음, 실패(FAILED), 대체됨(PREEMPTED), 도착하지 못함
+---
+float32[] positions         # 지금 위치 [rad]
+```
+
+- `estop`을 토픽으로 둔 이유: 프로토콜의 EStop에는 Ack가 없다. 걸렸는지는 `state`의 `safety_state`로 본다
+- `command`는 Ack가 오거나 재전송을 다 할 때까지 기다렸다가 응답한다 (임시값으로 최대 0.5초)
+- `joint_states`는 `position`만 채운다. `loads`는 토크가 아니라 비율이라 `effort`에 넣지 않는다. `joint_names`의 수가 State의 관절 수와 다르면 내지 않는다
+- 표준 액션(`control_msgs/action/FollowJointTrajectory`)은 쓰지 않는다. 점 하나만 받는 반쪽 구현이 되기 때문이다. ros2_control을 얹을 때 함께 들어온다
+
+### `move_to`의 흐름
+
+1. 목표를 받으면 cmd_id를 매겨 MoveTo를 보내고, Ack가 올 때까지 다시 보낸다
+2. Ack가 REJECTED·INVALID이거나 끝내 오지 않으면 그 결과로 끝낸다
+3. Ack가 OK면, State의 `cmd_id`가 이 명령인 동안 `positions`를 피드백으로 낸다
+4. `cmd_status`가 DONE이 되면 State의 위치가 목표에 들어왔는지 보고 결과를 정한다 (프로토콜: 도달 판단은 제어 서버가 한다). FAILED·PREEMPTED는 그대로 결과가 된다
+5. 진행 중에 새 목표가 오면 이전 목표를 대체한다 (로봇 노드의 규칙과 같다)
+
+## 링크가 맡는 전송 규칙
+
+프로토콜의 [전송 규칙](../../protocol/node-udp/#전송-규칙-메시지-타입--부류-코드의-매핑-표로-관리)에서 제어 서버 쪽 몫이다. 모두 `NodeLink` 안에 둔다.
+
+| 부류 | 링크가 하는 일 |
+|---|---|
+| Stream (송신) | Heartbeat는 다른 패킷을 보내지 않은 채 주기가 지나면 보낸다. StreamSetpoint는 `stream_setpoint`를 받는 대로 보낸다 |
+| Stream (수신) | State를 받아 올린다. 정해 둔 시간 동안 State가 없으면 끊긴 것으로 본다 |
+| Reliable | cmd_id를 매기고(MoveTo와 Command가 같은 번호 공간), Ack가 올 때까지 다시 보낸다. 횟수를 넘기면 "Ack 없음" |
+| EStop | 받는 즉시 한 번, 이어서 짧은 간격으로 몇 번 더 보낸다 |
+
+수신 검사는 로봇 노드와 같은 순서로 한다: 길이 → CRC-32 → 디코딩 → `version`·`robot_id` → 방향(State, Ack만). 버린 데이터그램은 사유별로 센다.
+
+## 파라미터
+
+| 이름 | 기본값 | |
+|---|---|---|
+| `robot_id` | (필수) | 1 이상. 로봇 노드 설정의 `node.robot_id` |
+| `host` | (필수) | 로봇 노드 IP |
+| `port` | 47000 | 로봇 노드 설정의 `control.port` (임시값) |
+| `joint_names` | (없음) | 관절 이름 목록. 로봇 종류의 ROS 패키지가 준다 |
+| `heartbeat_period_ms` | 100 | 임시값 |
+| `link_timeout_ms` | 500 | 임시값 |
+| `retry_interval_ms`, `retry_count` | 50, 10 | Reliable 재전송. 임시값 |
+
+## 프로토콜에서 미정이라 가정한 것
+
+[노드 UDP 프로토콜](../../protocol/node-udp/#아직-정하지-않은-것)이 아직 정하지 않은 항목 가운데, 이 초안이 기대고 있는 것이다. 프로토콜 문서는 고치지 않았다. 해당 단계를 만들 때 프로토콜 쪽에서 먼저 정한다.
+
+| 항목 | 가정 |
+|---|---|
+| State·Ack 회신 주소 | 로봇 노드는 마지막으로 받은 유효한 패킷의 출발 주소로 보낸다. 링크는 소켓 하나로 보내고 받는다. 그래서 로봇 노드 하나에 링크는 하나만 붙인다 |
+| 배열의 자리 | `targets`·`positions`의 n번째는 로봇 노드 설정의 n번째 관절(`[joint<n>]`)이다. `joint_names`도 같은 순서다 |
+| seq | 링크는 1부터 올려 보낸다. 받은 State의 seq로 걸러내는 일은 재시작 처리를 정한 뒤 넣는다 (펌웨어와 같다) |
+| 포트, 주기, 타임아웃 | 위 파라미터의 임시값 |
+
+## 단계
+
+한 번에 하나씩 만든다. 펌웨어는 지금 제어 채널을 열지 않고 State·Ack도 보내지 않으므로, 실물로 확인하려면 펌웨어 쪽 짝이 먼저 있어야 한다. 그전에는 같은 프로토콜을 쓰는 가상 로봇(`tools/`, 아직 없음)을 그 단계에 필요한 만큼만 만들어 확인한다.
+
+| 순서 | 만드는 것 | 필요한 짝 (가상 로봇 또는 펌웨어) |
+|---|---|---|
+| 1 | 패키지 뼈대(`dure_msgs`, `dure_node_link`)와 빌드. Heartbeat 송신, State 수신 → `state`, `connected` | State 송신 |
+| 2 | `estop` | EStop 수신 → ESTOP 고정 |
+| 3 | Reliable 전송, `command` | Command 처리, Ack 송신 |
+| 4 | `stream_setpoint` | StreamSetpoint 처리 |
+| 5 | `move_to` | MoveTo 처리, `cmd_status` 보고 |
+| 6 | `joint_states`, 로봇팔 ROS 패키지 (관절 이름, 런치, URDF) | |
+
+그 뒤: 원격조작 ROS 노드, 관제 브리지([`fleet-mqtt`](../../protocol/fleet-mqtt/) 설계 뒤), 기록(rosbag), ros2_control.
+
+## 아직 정하지 않은 것
+
+- MoveTo 취소: 프로토콜에 정지 명령이 없다. 지금 위치로 새 MoveTo를 보낼지, Command 종류를 더할지
+- 링크가 재시작해 cmd_id가 처음으로 돌아갔을 때: 로봇 노드가 새 명령을 옛 명령의 재전송으로 보고 적용하지 않을 수 있다 (`tools`는 시각으로 만든 값에서 시작한다). 프로토콜의 seq 재시작 문제와 함께 정한다
+- 도달 판정의 허용 오차와 기다리는 시간
+- 로봇 노드의 주소를 아는 방법 (지금은 파라미터로 IP를 준다)
+- 명령을 내는 쪽이 여럿일 때의 중재 (원격조작, 정책, MoveTo)
+- 로봇 여러 대를 한 번에 세우는 비상정지
+- 수신 통계와 서보 온도·에러를 내놓는 방법 (로그, 진단 토픽)
+- 토픽 QoS

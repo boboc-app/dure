@@ -57,7 +57,7 @@
 
 ## 저장소 구조
 
-`protocol/`, `robots/common/firmware/`, `robots/arm/firmware/`, `tools/` 외에는 아직 빈 디렉토리다 (`.gitkeep`). 해당 작업을 시작할 때 채운다.
+`protocol/`, `robots/common/firmware/`, `robots/arm/firmware/`, `tools/` 외에는 아직 빈 디렉토리다 (`.gitkeep`). 해당 작업을 시작할 때 채운다. `servers/control-server/`에는 [설계 초안](servers/control-server/)만 있다.
 
 ```
 protocol/                 계층 간 메시지 정의의 단일 출처
@@ -65,7 +65,7 @@ protocol/                 계층 간 메시지 정의의 단일 출처
   fleet-mqtt/             관제 서버 ↔ 제어 서버
 servers/                  로봇 종류와 무관한 코드만
   dashboard-server/       관제 서버
-  control-server/         제어 서버
+  control-server/         제어 서버 (설계 초안만)
 robots/                   로봇 종류별 펌웨어·ROS 패키지·설정
   common/                 펌웨어 공통 (장치 종류 → io / driver / service)
     firmware/config/      설정 파일 (보드의 LittleFS에 올린 INI). 모든 계층이 쓰는 기반
