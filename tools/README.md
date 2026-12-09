@@ -1,6 +1,7 @@
 # tools
 
 PC에서 쓰는 Python 스크립트. `protocol/`의 `.proto`는 스크립트가 실행할 때 컴파일하므로, 생성 코드를 따로 만들거나 커밋하지 않는다.
+노드 UDP 패킷을 만들고 푸는 코드는 `node_packet.py`에 있고, 아래 스크립트들이 함께 쓴다.
 
 ## 준비
 
@@ -16,7 +17,7 @@ pip install -r tools/requirements.txt
 
 [노드 UDP 프로토콜](../protocol/node-udp/) 테스트 패킷을 로봇 노드로 보낸다. Envelope에 CRC-32를 붙여 보내고, 보낸 내용을 한 줄씩 출력한다.
 
-> 로봇팔 펌웨어는 지금 관절을 시리얼 명령으로 구동하는 단계라 제어 채널을 열지 않는다. 이 송신기는 제어 채널을 다시 붙이면 쓴다.
+> 로봇팔 펌웨어는 지금 관절을 시리얼 명령으로 구동하는 단계라 제어 채널을 열지 않는다. 그동안은 [가상 로봇 노드](#virtual_nodepy)로 보내 볼 수 있다.
 
 ```bash
 python tools/send_node_packet.py <노드 IP> <메시지> [옵션]
@@ -65,3 +66,38 @@ python tools/send_node_packet.py 192.168.0.42 estop --count 5 --interval-ms 10
 | `heartbeat --protocol-version 2` | `bad_version` |
 | `heartbeat --bad-crc` | `bad_crc` |
 | `move-to 1 2 3 4 5 6 7 8 9` | `decode_failed` (관절 상한 8개 초과) |
+
+## virtual_node.py
+
+로봇 노드(펌웨어) 자리에 서는 가상 로봇 노드. 실물 없이 [제어 서버](../servers/control-server/)의 노드 링크를 띄워 볼 때 쓴다. 지금은 제어 서버의 [단계](../servers/control-server/#단계) 1에 필요한 만큼만 한다.
+
+- 받은 데이터그램을 펌웨어와 같은 순서로 검사하고(길이 → CRC-32 → 디코딩 → `version` → `robot_id` → 방향), 받은 것은 메시지별로, 버린 것은 사유별로 세어 바뀌면 1초마다 출력한다
+- 유효한 패킷을 받으면 그 출발 주소로 State를 주기적으로 보낸다. 값은 고정이다: 위치는 관절 순서대로 0.1, 0.2, ... rad, 온도 25, `safety_state`는 IDLE
+- 명령(MoveTo, StreamSetpoint, Command, EStop)은 세기만 한다. 내용을 검사하거나 실행하지 않고 Ack도 보내지 않는다
+
+```bash
+python tools/virtual_node.py [옵션]
+```
+
+| 옵션 | 기본값 | |
+|---|---|---|
+| `--port` | 47000 | 받을 UDP 포트 (임시값) |
+| `--robot-id` | 1 | 이 노드의 robot_id. 다른 값으로 온 패킷은 버린다 |
+| `--joints` | 6 | 관절 수 (1 ~ 8) |
+| `--state-hz` | 50 | State를 보내는 주기 (임시값) |
+
+노드 링크와 붙이는 방법은 [제어 서버의 빌드와 실행](../servers/control-server/#빌드와-실행)에 있다. 송신기만으로도 확인할 수 있다.
+
+```bash
+python tools/virtual_node.py                                        # 터미널 1
+python tools/send_node_packet.py 127.0.0.1 heartbeat                # 터미널 2
+python tools/send_node_packet.py 127.0.0.1 heartbeat --bad-crc
+```
+
+```
+[virtual] robot_id=1, 관절 6개, UDP 47000번 포트에서 수신
+[virtual] 제어 서버 127.0.0.1:44281 → State를 그리로 보낸다
+[virtual] 받음 heartbeat=1 | 버림 bad_crc=1 | State 보냄 25
+```
+
+로봇 여러 대를 흉내 낼 때는 포트와 `--robot-id`를 달리해 여러 개 띄운다.

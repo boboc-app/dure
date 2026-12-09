@@ -2,31 +2,24 @@
 """노드 UDP 프로토콜 테스트 패킷 송신기.
 
 protocol/node-udp/node.proto로 Envelope를 만들고 CRC-32를 붙여 로봇 노드로 보낸다.
-.proto는 실행할 때마다 임시 폴더에 컴파일한다 (생성 코드는 저장소에 두지 않는다).
+패킷을 만드는 코드는 node_packet.py에 있다.
 """
 
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import socket
-import struct
 import sys
-import tempfile
 import time
-import zlib
-from pathlib import Path
 from types import ModuleType
 
 try:
     from google.protobuf import text_format
-    from grpc_tools import protoc
 except ImportError:
     sys.exit("protobuf·grpcio-tools가 필요하다: pip install -r tools/requirements.txt")
 
-PROTO_PATH = Path(__file__).resolve().parent.parent / "protocol" / "node-udp" / "node.proto"
-PROTOCOL_VERSION = 1
-DEFAULT_PORT = 47000  # 임시값. 펌웨어 config.example.ini의 control.port와 같게 둔다
+from node_packet import DEFAULT_PORT, PROTOCOL_VERSION, encode_packet, load_node_pb2
+
 UINT32_MAX = 0xFFFFFFFF
 
 COMMAND_KINDS = {
@@ -45,24 +38,6 @@ EXAMPLES = """\
   %(prog)s 192.168.0.42 estop --count 5 --interval-ms 10
   %(prog)s 192.168.0.42 heartbeat --bad-crc        (노드에서 bad_crc로 버려지는지 확인)
 """
-
-
-def load_node_pb2() -> ModuleType:
-    """node.proto를 임시 폴더에 컴파일해 node_pb2 모듈로 불러온다."""
-    with tempfile.TemporaryDirectory() as out_dir:
-        args = ["protoc", f"--proto_path={PROTO_PATH.parent}", f"--python_out={out_dir}", str(PROTO_PATH)]
-        if protoc.main(args) != 0:
-            sys.exit(f"{PROTO_PATH} 컴파일 실패")
-        spec = importlib.util.spec_from_file_location("node_pb2", Path(out_dir) / "node_pb2.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    return module
-
-
-def encode_packet(envelope) -> bytes:
-    """데이터그램 = [Envelope 인코딩 바이트][CRC-32, 4바이트 little-endian]"""
-    body = envelope.SerializeToString()
-    return body + struct.pack("<I", zlib.crc32(body))
 
 
 def fill_body(pb: ModuleType, envelope, args: argparse.Namespace) -> None:
