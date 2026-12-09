@@ -1,6 +1,6 @@
 # 제어 서버 (ROS 2)
 
-2026-12-09에 쓴 **초안**이다. 코드는 아직 없다. ROS 쪽을 어떤 모양으로 만들지와 만드는 순서를 적었고, 구현은 [단계](#단계)를 하나씩 따라가며 한다. 만들면서 맞지 않는 곳은 고친다.
+2026-12-09에 쓴 **초안**이다. ROS 쪽을 어떤 모양으로 만들지와 만드는 순서를 적었고, 구현은 [단계](#단계)를 하나씩 따라가며 한다. 지금은 단계 1까지 만들었다: 로봇 노드가 보낸 State를 ROS 토픽으로 낸다 ([빌드와 실행](#빌드와-실행)). 만들면서 맞지 않는 곳은 고친다.
 
 제어 서버는 제어용 PC에서 도는 ROS 2 노드들을 묶어 부르는 이름이다. 제어 서버라는 프로그램이 따로 있지는 않다. ROS 노드마다 프로세스가 하나씩 뜨고, 런치 파일이 이들을 한꺼번에 띄운다. 그 가운데 로봇 노드와 [노드 UDP 프로토콜](../../protocol/node-udp/)로 주고받는 **노드 링크**를 먼저 만든다. 원격조작·궤적·데이터 기록·관제 연동은 노드 링크가 내놓는 ROS 인터페이스 위에 올린다.
 
@@ -16,6 +16,72 @@
   /robot_1/base/node_link ──── UDP ───────────────▶ 로봇 1의 주행부 노드 (이후)
   /robot_2/arm/node_link ───── UDP ───────────────▶ 로봇 2 (가상 로봇도 같다)
 ```
+
+## 빌드와 실행
+
+지금은 로봇 노드가 보낸 State가 ROS 토픽으로 나오는 데까지 볼 수 있다. 로봇팔 펌웨어는 아직 제어 채널을 열지 않으므로, 로봇 노드 자리에는 [가상 로봇 노드](../../tools/#virtual_nodepy)를 둔다.
+
+Ubuntu 24.04에서 한다 (Windows는 WSL2). [ROS 2 Jazzy의 apt 저장소를 등록](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)한 뒤 설치한다.
+
+```bash
+sudo apt install ros-jazzy-ros-base python3-colcon-common-extensions libprotobuf-dev protobuf-compiler
+```
+
+저장소 루트에서 빌드한다. 산출물은 루트의 `build/`, `install/`, `log/`에 생기고 커밋하지 않는다 (`.gitignore`).
+
+```bash
+source /opt/ros/jazzy/setup.bash
+colcon build --base-paths servers/control-server
+```
+
+터미널 셋을 열어 저장소 루트에서 하나씩 실행한다. 빌드와 `ros2` 명령은 Python venv를 켜지 않은 터미널에서 한다 (ROS는 시스템 Python을 쓴다).
+
+```bash
+# 터미널 1: 가상 로봇 노드 (tools/README.md의 준비를 마친 venv에서)
+python tools/virtual_node.py
+
+# 터미널 2: 노드 링크. 네임스페이스로 "로봇 1의 팔"이라는 자리를 준다
+source install/setup.bash
+ros2 run dure_node_link node_link --ros-args -r __ns:=/robot_1/arm -p robot_id:=1 -p host:=127.0.0.1
+
+# 터미널 3: 밖에서 들여다보기
+source install/setup.bash
+ros2 node list                            # /robot_1/arm/node_link
+ros2 topic list                           # /robot_1/arm/connected, /robot_1/arm/state
+ros2 topic echo /robot_1/arm/connected    # data: true
+ros2 topic echo /robot_1/arm/state
+```
+
+노드 링크는 이렇게 찍고(시각은 뺐다), `state`에는 가상 로봇 노드가 보낸 값이 초당 50번 나온다 (`safety_state: 1`은 IDLE).
+
+```
+[INFO] [robot_1.arm.node_link]: robot_id=1, 로봇 노드 127.0.0.1:47000
+[INFO] [robot_1.arm.node_link]: 로봇 노드와 연결됐다 (State 수신)
+```
+
+```
+header:
+  stamp:
+    sec: 1796787648
+    nanosec: 440482361
+  frame_id: ''
+robot_id: 1
+node_timestamp_us: 13268916
+safety_state: 1
+cmd_id: 0
+cmd_status: 0
+positions:
+- 0.10000000149011612
+- 0.20000000298023224
+  ...
+```
+
+| 해 보는 것 | 보이는 것 |
+|---|---|
+| 가상 로봇 노드를 끈다 (Ctrl+C) | 0.5초 뒤 링크가 `로봇 노드와 끊겼다`를 찍고 `connected`가 `false`가 된다. 다시 켜면 `true`로 돌아온다 |
+| 링크를 `-p robot_id:=2`로 띄운다 | 가상 로봇 노드가 `버림 wrong_robot=...`으로 세고 State를 보내지 않는다. 링크는 연결되지 않는다 |
+| 로봇 노드를 하나 더 붙인다: `python tools/virtual_node.py --port 47001 --robot-id 2 --joints 2`와 `ros2 run dure_node_link node_link --ros-args -r __ns:=/robot_2/arm -p robot_id:=2 -p host:=127.0.0.1 -p port:=47001` | `/robot_2/arm/state`가 따로 나온다 (관절 2개). 같은 실행 파일을 하나 더 띄운 것뿐이다 |
+| `robot_id`나 `host`를 빼고 띄운다 | `시작하지 못했다: 파라미터 robot_id: 1 이상의 정수가 필요하다`를 찍고 끝난다 |
 
 ## 결정
 
@@ -48,9 +114,10 @@ robots/arm/ros/              (이후) 로봇팔 전용 ROS 패키지: 관절 이
 - `main`은 `NodeLink`만 안다. 소켓과 패킷 형식은 `NodeLink` 아래에 있고, `NodeLink` 아래로는 ROS에 의존하지 않는다
 - `NodeLink`는 주고받은 내용을 Protobuf 메시지 그대로 올려 준다. ROS 메시지로 바꾸는 일은 `main`이 한다
 - ROS 인터페이스는 제어 서버 안(ROS 노드 사이)의 것이라 `protocol/`이 아니라 여기 둔다. 다만 enum 값은 `node.proto`와 같게 두고, 어긋나면 빌드가 실패하게 한다 (`static_assert`)
-- 빌드는 저장소 루트에서 colcon으로 한다 (`--base-paths servers/control-server`). 산출물(`build/`, `install/`, `log/`)은 이미 `.gitignore`에 있다
 
 ## ROS 인터페이스
+
+지금 있는 것은 `state`와 `connected`다. 나머지는 [단계](#단계)에 따라 더하고, `dure_msgs`의 인터페이스도 그때 더한다.
 
 이름은 링크 ROS 노드의 네임스페이스 기준이다 (예: `/robot_1/arm/state`). `estop`과 `joint_states`만 로봇 단위다 (예: `/robot_1/estop`). 한 로봇의 링크들이 같은 토픽을 쓴다.
 
@@ -112,7 +179,7 @@ float32[] positions         # 지금 위치 [rad]
 
 ## 링크가 맡는 전송 규칙
 
-프로토콜의 [전송 규칙](../../protocol/node-udp/#전송-규칙-메시지-타입--부류-코드의-매핑-표로-관리)에서 제어 서버 쪽 몫이다. 모두 `NodeLink` 안에 둔다.
+프로토콜의 [전송 규칙](../../protocol/node-udp/#전송-규칙-메시지-타입--부류-코드의-매핑-표로-관리)에서 제어 서버 쪽 몫이다. 모두 `NodeLink` 안에 둔다. 지금은 Heartbeat 송신과 State 수신, 수신 검사만 있다.
 
 | 부류 | 링크가 하는 일 |
 |---|---|
@@ -130,10 +197,10 @@ float32[] positions         # 지금 위치 [rad]
 | `robot_id` | (필수) | 1 이상. 로봇 노드 설정의 `node.robot_id`. 로봇 노드마다 다르다 |
 | `host` | (필수) | 로봇 노드 IP |
 | `port` | 47000 | 로봇 노드 설정의 `control.port` (임시값) |
-| `joint_names` | (없음) | 이 로봇 노드의 관절 이름 목록. 로봇 종류의 ROS 패키지가 준다 |
+| `joint_names` | (없음) | 이 로봇 노드의 관절 이름 목록. 로봇 종류의 ROS 패키지가 준다 (단계 6에서 더한다) |
 | `heartbeat_period_ms` | 100 | 임시값 |
 | `link_timeout_ms` | 500 | 임시값 |
-| `retry_interval_ms`, `retry_count` | 50, 10 | Reliable 재전송. 임시값 |
+| `retry_interval_ms`, `retry_count` | 50, 10 | Reliable 재전송. 임시값 (단계 3에서 더한다) |
 
 ## 프로토콜에서 미정이라 가정한 것
 
@@ -149,16 +216,16 @@ float32[] positions         # 지금 위치 [rad]
 
 ## 단계
 
-한 번에 하나씩 만든다. 펌웨어는 지금 제어 채널을 열지 않고 State·Ack도 보내지 않으므로, 실물로 확인하려면 펌웨어 쪽 짝이 먼저 있어야 한다. 그전에는 같은 프로토콜을 쓰는 가상 로봇(`tools/`, 아직 없음)을 그 단계에 필요한 만큼만 만들어 확인한다.
+한 번에 하나씩 만든다. 펌웨어는 지금 제어 채널을 열지 않고 State·Ack도 보내지 않으므로, 실물로 확인하려면 펌웨어 쪽 짝이 먼저 있어야 한다. 그전에는 같은 프로토콜을 쓰는 가상 로봇 노드([`tools/virtual_node.py`](../../tools/#virtual_nodepy))를 그 단계에 필요한 만큼만 키워 확인한다.
 
-| 순서 | 만드는 것 | 필요한 짝 (가상 로봇 또는 펌웨어) |
-|---|---|---|
-| 1 | 패키지 뼈대(`dure_msgs`, `dure_node_link`)와 빌드. Heartbeat 송신, State 수신 → `state`, `connected` | State 송신 |
-| 2 | `estop` | EStop 수신 → ESTOP 고정 |
-| 3 | Reliable 전송, `command` | Command 처리, Ack 송신 |
-| 4 | `stream_setpoint` | StreamSetpoint 처리 |
-| 5 | `move_to` | MoveTo 처리, `cmd_status` 보고 |
-| 6 | `joint_states`, 로봇팔 ROS 패키지 (관절 이름, 런치, 로봇팔의 URDF) | |
+| 순서 | 만드는 것 | 필요한 짝 (가상 로봇 노드 또는 펌웨어) | 상태 |
+|---|---|---|---|
+| 1 | 패키지 뼈대(`dure_msgs`, `dure_node_link`)와 빌드. Heartbeat 송신, State 수신 → `state`, `connected` | State 송신 | 만듦 (가상 로봇 노드로 확인) |
+| 2 | `estop` | EStop 수신 → ESTOP 고정 | |
+| 3 | Reliable 전송, `command` | Command 처리, Ack 송신 | |
+| 4 | `stream_setpoint` | StreamSetpoint 처리 | |
+| 5 | `move_to` | MoveTo 처리, `cmd_status` 보고 | |
+| 6 | `joint_states`, 로봇팔 ROS 패키지 (관절 이름, 런치, 로봇팔의 URDF) | | |
 
 그 뒤: 두 번째 로봇 노드(주행부)를 붙일 때 로봇 구성(어느 로봇 노드들이 한 로봇인지, 부위를 어떻게 붙였는지: 런치와 로봇 전체 URDF), 원격조작 ROS 노드, 관제 브리지([`fleet-mqtt`](../../protocol/fleet-mqtt/) 설계 뒤), 기록(rosbag), ros2_control.
 

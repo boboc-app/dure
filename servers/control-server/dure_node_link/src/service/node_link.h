@@ -1,0 +1,64 @@
+#pragma once
+
+// 노드 링크: 로봇 노드 1개와 노드 UDP 프로토콜(protocol/node-udp)로 주고받는다. 펌웨어 ControlChannel의 맞은편이다.
+// UDP 소켓(UdpSocket)은 이 링크가 갖고 관리한다. 쓰는 쪽(ROS 노드)은 NodeLink만 알고, 이 아래로는 ROS에 의존하지 않는다.
+//
+// - 다른 패킷을 보내지 않은 채 Heartbeat 주기가 지나면 Heartbeat를 보낸다
+// - 받은 데이터그램을 검사·디코딩해 State만 넘긴다. 정해 둔 시간 동안 State가 없으면 끊긴 것으로 본다
+// - 로봇 노드는 마지막으로 받은 유효한 패킷의 출발 주소로 State를 보낸다고 가정한다 (프로토콜 미정).
+//   그래서 소켓 하나로 보내고 받고, 로봇 노드 하나에 링크는 하나만 붙인다
+// 시각은 부르는 쪽이 단조 시계로 준다.
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include "driver/node_packet.h"
+#include "io/udp_socket.h"
+
+struct NodeLinkConfig {
+  uint32_t robotId = 0;  // Envelope.robot_id. 로봇 노드마다 다르다
+  std::string host;      // 로봇 노드 IP (또는 이름)
+  uint16_t port = 0;     // 로봇 노드가 받는 UDP 포트
+  std::chrono::milliseconds heartbeatPeriod{0};
+  std::chrono::milliseconds linkTimeout{0};
+};
+
+class NodeLink {
+ public:
+  using Clock = std::chrono::steady_clock;
+
+  explicit NodeLink(NodeLinkConfig config) : config_(std::move(config)) {}
+
+  // 로봇 노드 주소로 UDP 소켓을 연다. 실패하면 error에 이유를 채우고 false
+  bool begin(std::string& error);
+
+  // 계속 부른다. 보낼 때가 된 것(지금은 Heartbeat)을 보낸다
+  void update(Clock::time_point now);
+
+  // 대기 중인 데이터그램을 읽어 State가 담긴 유효한 패킷 하나를 out에 채운다.
+  // 무효한 데이터그램은 버리고 다음 것을 본다. 대기 중인 것이 없으면 false
+  bool receive(Envelope& out, Clock::time_point now);
+
+  // 마지막으로 State를 받은 지 linkTimeout이 지나지 않았나
+  bool connected(Clock::time_point now) const;
+
+  const NodeLinkConfig& config() const { return config_; }
+  // 결과별 누적 데이터그램 수 (kOk = 유효한 패킷)
+  uint32_t count(DecodeResult result) const { return counts_[size_t(result)]; }
+
+ private:
+  void send(Envelope& envelope, Clock::time_point now);
+
+  NodeLinkConfig config_;
+  UdpSocket socket_;
+  uint32_t seq_ = 0;  // 보낸 패킷의 seq. 1부터 올린다
+  std::optional<Clock::time_point> lastSentAt_;
+  std::optional<Clock::time_point> lastStateAt_;
+  std::string packet_;                 // 보낼 데이터그램
+  uint8_t buf_[kMaxDatagramSize + 1];  // +1: 최대 길이를 넘는 데이터그램을 알아보기 위함
+  uint32_t counts_[size_t(DecodeResult::kCount)] = {};
+};
