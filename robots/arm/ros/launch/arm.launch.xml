@@ -1,0 +1,29 @@
+<!--
+  로봇팔 하나를 띄운다: 로봇팔 노드와의 노드 링크, 그리고 관절 위치를 TF로 바꿔 주는 robot_state_publisher.
+
+    ros2 launch dure_arm arm.launch.xml host:=192.168.0.31 robot_id:=1
+
+  robot_state_publisher는 로봇 전체의 것인데, 지금은 로봇이 로봇팔 하나뿐이라고 보고 여기서 함께 띄운다.
+  로봇 노드가 여럿인 로봇을 만들 때 로봇 단위 런치로 옮긴다.
+-->
+<launch>
+  <arg name="host" description="로봇팔 노드의 IP"/>
+  <arg name="robot_id" description="로봇팔 노드의 번호 (노드 UDP 프로토콜의 robot_id)"/>
+  <arg name="robot" default="robot_1" description="로봇 이름. 네임스페이스와 TF 프레임 이름의 앞머리가 된다"/>
+  <arg name="port" default="47000" description="로봇팔 노드의 UDP 포트"/>
+
+  <!-- 부위 이름(arm)이 ROS 노드 이름이다: /robot_1/arm/state, /robot_1/arm/move_to, ... -->
+  <node pkg="dure_node_link" exec="node_link" name="arm" namespace="$(var robot)" output="screen">
+    <param from="$(find-pkg-share dure_arm)/config/joints.yaml"/>
+    <param name="host" value="$(var host)" type="str"/>
+    <param name="robot_id" value="$(var robot_id)"/>
+    <param name="port" value="$(var port)"/>
+  </node>
+
+  <!-- /robot_1/joint_states를 읽어 robot_1/base_link 아래의 프레임들을 /tf에 낸다.
+       /tf는 로봇들이 같이 쓰는 토픽이라 프레임 이름 앞에 로봇 이름을 붙인다 -->
+  <node pkg="robot_state_publisher" exec="robot_state_publisher" namespace="$(var robot)" output="screen">
+    <param name="robot_description" value="$(file-content $(find-pkg-share dure_arm)/urdf/arm.urdf)" type="str"/>
+    <param name="frame_prefix" value="$(var robot)/"/>
+  </node>
+</launch>

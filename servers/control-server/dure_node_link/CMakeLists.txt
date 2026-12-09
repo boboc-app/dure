@@ -10,6 +10,7 @@ find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
 find_package(dure_msgs REQUIRED)
 find_package(ZLIB REQUIRED)
 # Protobuf가 CMake 설정 파일과 함께 설치되어 있으면 그것을 쓴다 (새 버전은 abseil 의존성이 거기 들어 있다).
@@ -50,6 +51,7 @@ target_link_libraries(node_link PRIVATE
   rclcpp::rclcpp
   rclcpp_action::rclcpp_action
   ${std_msgs_TARGETS}
+  ${sensor_msgs_TARGETS}
   ${dure_msgs_TARGETS}
 )
 

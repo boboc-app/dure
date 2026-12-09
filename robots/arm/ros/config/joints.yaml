@@ -1,0 +1,6 @@
+# 로봇팔 노드의 관절 이름. 노드 링크(dure_node_link)의 파라미터로 들어간다.
+# - 순서는 로봇 노드 설정의 관절 순서([joint1], [joint2], ...)와 같다. 프로토콜의 배열 자리가 그 순서다
+# - 이름은 urdf/arm.urdf의 관절 이름과 같아야 한다
+/**:
+  ros__parameters:
+    joint_names: [shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper]

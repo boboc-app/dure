@@ -69,7 +69,7 @@ python tools/send_node_packet.py 192.168.0.42 estop --count 5 --interval-ms 10
 
 ## virtual_node.py
 
-로봇 노드(펌웨어) 자리에 서는 가상 로봇 노드. 실물 없이 [제어 서버](../servers/control-server/)의 노드 링크를 띄워 볼 때 쓴다. 지금은 제어 서버의 [단계](../servers/control-server/#단계) 5까지에 필요한 만큼만 한다.
+로봇 노드(펌웨어) 자리에 서는 가상 로봇 노드. 실물 없이 [제어 서버](../servers/control-server/)의 노드 링크를 띄워 볼 때 쓴다. 제어 서버의 [단계](../servers/control-server/#단계)에 필요한 만큼만 한다.
 
 - 받은 데이터그램을 펌웨어와 같은 순서로 검사하고(길이 → CRC-32 → 디코딩 → `version` → `robot_id` → 방향), 받은 것은 메시지별로, 버린 것은 사유별로 세어 바뀌면 1초마다 출력한다
 - 유효한 패킷을 받으면 그 출발 주소로 State를 주기적으로 보낸다. 처음 위치는 관절 순서대로 0.1, 0.2, ... rad이고 `safety_state`는 IDLE이다. 온도는 25로 고정이다

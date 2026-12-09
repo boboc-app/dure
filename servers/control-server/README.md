@@ -1,6 +1,6 @@
 # 제어 서버 (ROS 2)
 
-2026-12-09에 쓴 **초안**이다. ROS 쪽을 어떤 모양으로 만들지와 만드는 순서를 적었고, 구현은 [단계](#단계)를 하나씩 따라가며 한다. 지금은 단계 5까지 만들었다: 로봇 노드의 상태를 ROS 토픽으로 내고, 비상정지를 걸고, 명령(토크, 비상정지 해제)·연속 목표값·지점 간 이동을 보낸다 ([빌드와 실행](#빌드와-실행)). 만들면서 맞지 않는 곳은 고친다.
+2026-12-09에 쓴 **초안**이다. ROS 쪽을 어떤 모양으로 만들지와 만드는 순서를 적었고, 구현은 [단계](#단계)를 하나씩 따라가며 한다. 지금은 단계 여섯을 모두 만들었다: 로봇 노드의 상태를 ROS 토픽으로 내고, 비상정지를 걸고, 명령(토크, 비상정지 해제)·연속 목표값·지점 간 이동을 보내고, 관절 위치를 표준 메시지(`joint_states`)로 낸다 ([빌드와 실행](#빌드와-실행)). 만들면서 맞지 않는 곳은 고친다.
 
 제어 서버는 제어용 PC에서 도는 ROS 2 노드들을 묶어 부르는 이름이다. 제어 서버라는 프로그램이 따로 있지는 않다. ROS 노드마다 프로세스가 하나씩 뜨고, 런치 파일이 이들을 한꺼번에 띄운다. 그 가운데 로봇 노드와 [노드 UDP 프로토콜](../../protocol/node-udp/)로 주고받는 **노드 링크**를 먼저 만든다. 원격조작·궤적·데이터 기록·관제 연동은 노드 링크가 내놓는 ROS 인터페이스 위에 올린다.
 
@@ -31,7 +31,7 @@ sudo apt install ros-jazzy-ros-base python3-colcon-common-extensions libprotobuf
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-colcon build --base-paths servers/control-server
+colcon build --base-paths servers/control-server robots/arm/ros
 ```
 
 터미널 셋을 열어 저장소 루트에서 하나씩 실행한다. 빌드와 `ros2` 명령은 Python venv를 켜지 않은 터미널에서 한다 (ROS는 시스템 Python을 쓴다).
@@ -47,7 +47,7 @@ ros2 run dure_node_link node_link --ros-args -r __ns:=/robot_1 -r __node:=arm -p
 # 터미널 3: 밖에서 들여다보기
 source install/setup.bash
 ros2 node list                            # /robot_1/arm
-ros2 topic list                           # /robot_1/arm/connected, /robot_1/arm/state, /robot_1/estop
+ros2 topic list                           # /robot_1/arm/connected, /robot_1/arm/state, /robot_1/arm/stream_setpoint, /robot_1/estop, ...
 ros2 topic echo /robot_1/arm/connected    # data: true
 ros2 topic echo /robot_1/arm/state
 
@@ -105,6 +105,22 @@ positions:
 | 긴 `move_to`(`duration_ms: 5000`) 도중에 목표값이나 비상정지를 보낸다 | 목표값이면 `outcome: 6` (PREEMPTED), 비상정지면 `outcome: 5` (FAILED) |
 | `robot_id`나 `host`를 빼고 띄운다 | `시작하지 못했다: 파라미터 robot_id: 1 이상의 정수가 필요하다`를 찍고 끝난다 |
 
+### 로봇팔로 띄우기
+
+터미널 2의 `ros2 run` 대신 로봇팔 패키지([`robots/arm/ros`](../../robots/arm/ros/))의 런치로 띄운다. 런치는 링크를 같은 이름(`/robot_1/arm`)으로 띄우면서 관절 이름을 넣어 주고, `robot_state_publisher`를 함께 띄운다. 위에서 해 본 것은 그대로 되고, 더해서 관절 위치가 표준 메시지(`/robot_1/joint_states`)로 나오고 로봇팔 모델에 맞춘 TF가 나온다.
+
+```bash
+# 터미널 2
+source install/setup.bash
+ros2 launch dure_arm arm.launch.xml host:=127.0.0.1 robot_id:=1
+
+# 터미널 3
+ros2 topic echo --once /robot_1/joint_states                      # name: shoulder_pan, ... / position: 0.1, ...
+ros2 run tf2_ros tf2_echo robot_1/base_link robot_1/jaw_link      # 바닥에서 본 집게의 위치. move_to를 보내면 바뀐다
+```
+
+인자와 출력, 두 번째 로봇을 띄우는 법은 [로봇팔 ROS 패키지 README](../../robots/arm/ros/#실행)에 있다.
+
 ## 결정
 
 | 항목 | 결정 | 이유 |
@@ -113,6 +129,7 @@ positions:
 | 칩이 여러 개인 로봇 | 제어 서버와 직접 통신하는 칩은 저마다 로봇 노드다 (ID, 안전 집행, 링크가 따로). 로봇은 제어 서버에서 네임스페이스로 묶는다: 네임스페이스가 로봇이고(`/robot_1`) 링크 ROS 노드의 이름이 부위다(`arm`. 부위 이름은 로봇 구성이 정한다). 다른 칩에 유선으로 매달린 칩은 그 로봇 노드의 장치다 | 프로토콜과 펌웨어가 로봇의 구성을 몰라도 된다. 부위마다 펌웨어가 따로이고(`robots/{종류}`), 통신이 끊기면 칩마다 스스로 멈춘다. 매달린 칩은 서보처럼 펌웨어의 `io`·`driver`가 다루므로 서버에서는 보이지 않는다 |
 | ROS 인터페이스 | 프로토콜 메시지를 그대로 옮긴다 (`dure_msgs`). 관절 수는 배열 길이다 | 서버는 로봇 종류를 몰라야 한다. 프로토콜이 이미 로봇 종류와 무관하게 설계되어 있다 |
 | 표준 메시지 | `joint_states`만 낸다. `state`에서 만들고, 관절 이름은 파라미터로 받는다. 로봇 단위 토픽이라 링크마다 자기 관절만 담아 같은 토픽에 낸다 | RViz 같은 표준 도구가 쓴다. 로봇 모델(URDF)은 부위가 아니라 로봇 전체의 것이다. 관절 이름은 로봇 종류의 것이라 서버 코드에 두지 않는다 |
+| TF 프레임 이름 | `<로봇>/<링크>` (`robot_1/base_link`). `robot_state_publisher`의 `frame_prefix`로 붙인다 | `/tf`는 로봇들이 같이 쓰는 토픽이라 이름으로 나눠야 한다 |
 | ros2_control | 지금은 쓰지 않는다 | ros2_control은 주기마다 관절 값을 읽고 쓰는 모델이라, 로봇 노드가 보간하는 MoveTo와 Command·EStop·안전 상태가 들어갈 자리가 없다. 궤적 컨트롤러나 MoveIt이 필요해지면 링크 위에 얹는다 |
 | 코드 계층 | 펌웨어와 같이 `io` → `driver` → `service`. ROS(rclcpp)는 `main`만 안다 | [설계 원칙](../../README.md#설계-원칙). 링크의 규칙을 ROS 없이 시험할 수 있다 |
 | 프로토콜 코드 | 빌드할 때 `protocol/node-udp/node.proto`에서 protoc로 만든다 | 생성 코드는 커밋하지 않는다 |
@@ -129,7 +146,7 @@ servers/control-server/      로봇 종류와 무관한 ROS 패키지
     src/service/node_link    NodeLink: 로봇 노드 1개와의 링크. 소켓을 갖고 전송 규칙을 맡는다
     src/driver/node_packet   데이터그램 ↔ Envelope (CRC-32, Protobuf)
     src/io/udp_socket        UDP 소켓
-robots/arm/ros/              (이후) 로봇팔 전용 ROS 패키지: 관절 이름, 런치, URDF
+robots/arm/ros/              로봇팔 전용 ROS 패키지 (dure_arm): 관절 이름, 런치, URDF
 ```
 
 - `dure_node_link`의 계층은 펌웨어 [`network`](../../robots/common/firmware/network/) 라이브러리(`udp_socket` / `node_packet` / `control_channel`)와 짝이다. 로봇 노드의 `ControlChannel` 맞은편이 `NodeLink`다
@@ -138,8 +155,6 @@ robots/arm/ros/              (이후) 로봇팔 전용 ROS 패키지: 관절 이
 - ROS 인터페이스는 제어 서버 안(ROS 노드 사이)의 것이라 `protocol/`이 아니라 여기 둔다. 다만 enum 값은 `node.proto`와 같게 두고, 어긋나면 빌드가 실패하게 한다 (`static_assert`)
 
 ## ROS 인터페이스
-
-지금 있는 것은 `joint_states`를 뺀 전부다. 나머지는 [단계](#단계)에 따라 더하고, `dure_msgs`의 인터페이스도 그때 더한다.
 
 이름은 링크 ROS 노드의 것이다 (코드에서는 `~/state`, 실제 이름은 `/robot_1/arm/state`). `estop`과 `joint_states`만 로봇의 것이다 (`/robot_1/estop`). 한 로봇의 링크들이 같은 토픽을 쓴다.
 
@@ -191,7 +206,7 @@ float32[] positions         # 지금 위치 [rad]
 - `command`는 Ack가 오거나 재전송을 다 할 때까지 기다렸다가 응답한다 (임시값으로 약 0.6초: 처음 한 번에 50 ms 간격으로 10번 더). 여러 개가 겹쳐 오면 온 순서대로 하나씩 보내므로 뒤의 것은 그만큼 더 기다린다
 - `kind`가 맞는 값인지는 링크가 보지 않는다. 그대로 보내고 로봇 노드의 판단(INVALID)을 돌려준다
 - 비상정지가 걸리면 그때까지 끝나지 않은 `command`는 `acked = false`로 끝난다. 줄에 남아 있던 ESTOP_RELEASE가 뒤늦게 나가 비상정지를 푸는 일을 막는다. 비상정지 뒤에 부른 `command`는 EStop을 다 보낸 다음에 나간다
-- `joint_states`는 `position`만 채운다. `loads`는 토크가 아니라 비율이라 `effort`에 넣지 않는다. `joint_names`의 수가 State의 관절 수와 다르면 내지 않는다. 메시지 하나에는 그 로봇 노드의 관절만 들어 있고, 관절 이름은 한 로봇 안에서 겹치지 않아야 한다
+- `joint_states`는 `position`만 채운다. `loads`는 토크가 아니라 비율이라 `effort`에 넣지 않는다. `header.stamp`는 `state`와 같이 State를 받은 시각이다. `joint_names`의 수가 State의 관절 수와 다르면 내지 않고 경고를 찍는다. 메시지 하나에는 그 로봇 노드의 관절만 들어 있고, 관절 이름은 한 로봇 안에서 겹치지 않아야 한다
 - ESTOP 해제와 토크는 `command`라서 로봇 노드마다 따로 보낸다. 거는 것만 로봇 단위다
 - `stream_setpoint`는 받는 대로 보내고, 밀렸으면 마지막 것만 보낸다. Ack가 없으므로 로봇 노드가 무시했는지(관절 수가 다르다, ESTOP 중이다)는 `state`로 본다. 관절이 프로토콜의 상한(8개)을 넘으면 링크가 보내지 않고 경고한다
 - 표준 액션(`control_msgs/action/FollowJointTrajectory`)은 쓰지 않는다. 점 하나만 받는 반쪽 구현이 되기 때문이다. ros2_control을 얹을 때 함께 들어온다
@@ -228,7 +243,7 @@ float32[] positions         # 지금 위치 [rad]
 | `robot_id` | (필수) | 1 이상. 로봇 노드 설정의 `node.robot_id`. 로봇 노드마다 다르다 |
 | `host` | (필수) | 로봇 노드 IP |
 | `port` | 47000 | 로봇 노드 설정의 `control.port` (임시값) |
-| `joint_names` | (없음) | 이 로봇 노드의 관절 이름 목록. 로봇 종류의 ROS 패키지가 준다 (단계 6에서 더한다) |
+| `joint_names` | (없음) | 이 로봇 노드의 관절 이름 목록 (8개까지, 겹치지 않게). 로봇 종류의 ROS 패키지가 준다. 없으면 `joint_states`를 내지 않는다 |
 | `heartbeat_period_ms` | 100 | 임시값 |
 | `link_timeout_ms` | 500 | 임시값 |
 | `reach_tolerance_rad` | 0.05 | `move_to`의 도달 판정: 관절마다 목표와 이만큼 안이어야 한다. 임시값 |
@@ -262,7 +277,7 @@ float32[] positions         # 지금 위치 [rad]
 | 3 | Reliable 전송, `command` | Command 처리, Ack 송신 | 만듦 (가상 로봇 노드로 확인) |
 | 4 | `stream_setpoint` | StreamSetpoint 처리 | 만듦 (가상 로봇 노드로 확인) |
 | 5 | `move_to` | MoveTo 처리, `cmd_status` 보고 | 만듦 (가상 로봇 노드로 확인) |
-| 6 | `joint_states`, 로봇팔 ROS 패키지 (관절 이름, 런치, 로봇팔의 URDF) | | |
+| 6 | `joint_states`, 로봇팔 ROS 패키지 (관절 이름, 런치, 로봇팔의 URDF) | | 만듦 (가상 로봇 노드로 확인. URDF는 어림 모델이고 RViz로는 보지 않았다) |
 
 그 뒤: 두 번째 로봇 노드(주행부)를 붙일 때 로봇 구성(어느 로봇 노드들이 한 로봇인지, 부위를 어떻게 붙였는지: 런치와 로봇 전체 URDF), 원격조작 ROS 노드, 관제 브리지([`fleet-mqtt`](../../protocol/fleet-mqtt/) 설계 뒤), 기록(rosbag), ros2_control.
 
@@ -278,7 +293,8 @@ float32[] positions         # 지금 위치 [rad]
 - 프로토콜의 `robot_id`를 `node_id`로 바꿀지 (필드 번호는 그대로라 패킷은 같다). 두 번째 로봇 노드를 붙일 때 정한다
 - 부위 사이의 연동: 한 로봇 노드가 FAULT·ESTOP일 때 같은 로봇의 다른 로봇 노드도 세울지. 제어 서버를 거치므로 보장은 되지 않는다. 보장이 필요하면 전원을 끊는 배선으로 한다
 - 관절 위치가 아닌 명령(주행부의 속도 등): 프로토콜에 메시지를 더할 때 ROS 인터페이스도 함께 더한다
-- 로봇 구성을 둘 곳: 부위(`robots/arm`, `robots/car`)를 조립한 로봇의 런치·URDF
+- 로봇 구성을 둘 곳: 부위(`robots/arm`, `robots/car`)를 조립한 로봇의 런치·URDF. 지금은 로봇이 로봇팔 하나뿐이라고 보고 로봇팔의 런치가 `robot_state_publisher`까지 띄운다
+- 로봇팔의 모델: 지금 URDF는 길이를 어림한 모델이다. 실물에 맞는 모델로 바꾸고, 영점 자세와 도는 방향을 펌웨어 설정과 맞춰야 한다 ([로봇팔 ROS 패키지](../../robots/arm/ros/#모델))
 - 로봇 단위의 상태 요약(모든 부위가 연결됐는지, 가장 나쁜 안전 상태)과 여러 부위에 걸친 명령(토크, ESTOP 해제)을 누가 맡을지: 관제 브리지, 또는 로봇마다 두는 ROS 노드
 - 부위에 걸친 동시 동작: MoveTo의 "함께 도착"은 로봇 노드 하나 안에서만 지켜진다. 부위 사이는 제어 서버가 따로 보내므로 어긋날 수 있다
 - 수신 통계와 서보 온도·에러를 내놓는 방법 (로그, 진단 토픽)

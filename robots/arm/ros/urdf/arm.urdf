@@ -1,0 +1,143 @@
+<?xml version="1.0"?>
+<!--
+  로봇팔(SO-101)의 모델. 관절 구조만 옮긴 어림 모델이다.
+
+  - 길이는 어림값이고 모양은 원기둥·상자다. 실물을 재거나 SO-101의 공개 URDF에서 옮긴 것이 아니다
+  - 관절 이름과 순서는 config/joints.yaml과 같아야 한다
+  - 관절 각도가 모두 0인 자세: 위팔은 똑바로 위, 아래팔과 손목·집게는 앞(+x)으로 수평, 집게는 닫힘.
+    로봇 노드 설정의 zero를 이 자세에 맞춰야 화면의 팔과 실제 팔이 같은 자세가 된다
+  - 도는 방향(+)은 축에 대한 오른손 법칙이다. 실제 서보가 도는 방향과 같은지는 확인하지 않았다
+  - 한계(limit)는 형식을 채우는 값이다. 실제 한계는 로봇 노드가 설정(min·max)으로 지킨다
+  - 단위는 미터와 라디안. x는 앞, y는 왼쪽, z는 위
+-->
+<robot name="dure_arm">
+  <material name="body">
+    <color rgba="0.95 0.6 0.1 1"/>
+  </material>
+  <material name="servo">
+    <color rgba="0.15 0.15 0.15 1"/>
+  </material>
+
+  <!-- 바닥판과 어깨 회전 서보 -->
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 0.03"/>
+      <geometry>
+        <cylinder radius="0.045" length="0.06"/>
+      </geometry>
+      <material name="servo"/>
+    </visual>
+  </link>
+
+  <joint name="shoulder_pan" type="revolute">
+    <parent link="base_link"/>
+    <child link="shoulder_link"/>
+    <origin xyz="0 0 0.06"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-1.5708" upper="1.5708" effort="3" velocity="3"/>
+  </joint>
+
+  <link name="shoulder_link">
+    <visual>
+      <origin xyz="0 0 0.025"/>
+      <geometry>
+        <box size="0.05 0.06 0.05"/>
+      </geometry>
+      <material name="body"/>
+    </visual>
+  </link>
+
+  <joint name="shoulder_lift" type="revolute">
+    <parent link="shoulder_link"/>
+    <child link="upper_arm_link"/>
+    <origin xyz="0 0 0.05"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1.5708" upper="1.5708" effort="3" velocity="3"/>
+  </joint>
+
+  <!-- 위팔: 0에서 똑바로 위 -->
+  <link name="upper_arm_link">
+    <visual>
+      <origin xyz="0 0 0.058"/>
+      <geometry>
+        <box size="0.03 0.04 0.116"/>
+      </geometry>
+      <material name="body"/>
+    </visual>
+  </link>
+
+  <joint name="elbow_flex" type="revolute">
+    <parent link="upper_arm_link"/>
+    <child link="forearm_link"/>
+    <origin xyz="0 0 0.116"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1.5708" upper="1.5708" effort="3" velocity="3"/>
+  </joint>
+
+  <!-- 아래팔: 0에서 앞으로 수평 -->
+  <link name="forearm_link">
+    <visual>
+      <origin xyz="0.0675 0 0"/>
+      <geometry>
+        <box size="0.135 0.04 0.03"/>
+      </geometry>
+      <material name="body"/>
+    </visual>
+  </link>
+
+  <joint name="wrist_flex" type="revolute">
+    <parent link="forearm_link"/>
+    <child link="wrist_link"/>
+    <origin xyz="0.135 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1.5708" upper="1.5708" effort="3" velocity="3"/>
+  </joint>
+
+  <link name="wrist_link">
+    <visual>
+      <origin xyz="0.03 0 0"/>
+      <geometry>
+        <box size="0.06 0.035 0.035"/>
+      </geometry>
+      <material name="servo"/>
+    </visual>
+  </link>
+
+  <joint name="wrist_roll" type="revolute">
+    <parent link="wrist_link"/>
+    <child link="gripper_link"/>
+    <origin xyz="0.06 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-1.5708" upper="1.5708" effort="3" velocity="3"/>
+  </joint>
+
+  <!-- 집게의 고정된 쪽 -->
+  <link name="gripper_link">
+    <visual>
+      <origin xyz="0.04 -0.012 0"/>
+      <geometry>
+        <box size="0.08 0.006 0.03"/>
+      </geometry>
+      <material name="body"/>
+    </visual>
+  </link>
+
+  <joint name="gripper" type="revolute">
+    <parent link="gripper_link"/>
+    <child link="jaw_link"/>
+    <origin xyz="0.01 0.012 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-1.5708" upper="1.5708" effort="3" velocity="3"/>
+  </joint>
+
+  <!-- 집게의 움직이는 쪽: 0에서 닫힘, +로 열린다 -->
+  <link name="jaw_link">
+    <visual>
+      <origin xyz="0.035 0 0"/>
+      <geometry>
+        <box size="0.07 0.006 0.03"/>
+      </geometry>
+      <material name="body"/>
+    </visual>
+  </link>
+</robot>

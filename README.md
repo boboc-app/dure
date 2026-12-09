@@ -4,7 +4,7 @@
 먼저 주행부(car)·로봇팔(arm)·카메라를 연동한 로봇 1대를 완성한다. 여러 대로 넓히는 일과 프레임워크로 뽑는 일은 그 뒤에 한다.
 개인 토이 프로젝트이며, C++·ROS 2·Python과 Kotlin/Spring을 함께 쓴다.
 
-> **상태: 초기 개발 중.** 지금은 단계 1의 로봇팔부터 만들고 있고, 관절(서보) 여러 개를 시리얼 명령으로 구동해 확인하는 중이다 ([로봇팔 노드 펌웨어](robots/arm/firmware/)). 제어 서버는 [설계 초안](servers/control-server/)의 단계를 따라 노드 링크를 만드는 중이고, 아직 가상 로봇 노드로만 확인했다. 프로토콜과 구조는 예고 없이 바뀐다.
+> **상태: 초기 개발 중.** 지금은 단계 1의 로봇팔부터 만들고 있고, 관절(서보) 여러 개를 시리얼 명령으로 구동해 확인하는 중이다 ([로봇팔 노드 펌웨어](robots/arm/firmware/)). 제어 서버는 [설계 초안](servers/control-server/)의 단계대로 노드 링크와 로봇팔 ROS 패키지를 만들었고, 아직 가상 로봇 노드로만 확인했다. 프로토콜과 구조는 예고 없이 바뀐다.
 
 ## 단계
 
@@ -57,7 +57,7 @@
 
 ## 저장소 구조
 
-`protocol/`, `servers/control-server/`, `robots/common/firmware/`, `robots/arm/firmware/`, `tools/` 외에는 아직 빈 디렉토리다 (`.gitkeep`). 해당 작업을 시작할 때 채운다. `servers/control-server/`는 [설계 초안](servers/control-server/)의 단계를 하나씩 만드는 중이다.
+`protocol/`, `servers/control-server/`, `robots/common/firmware/`, `robots/arm/firmware/`, `robots/arm/ros/`, `tools/` 외에는 아직 빈 디렉토리다 (`.gitkeep`). 해당 작업을 시작할 때 채운다. `servers/control-server/`와 `robots/arm/ros/`는 [설계 초안](servers/control-server/)의 단계를 따라 만들었다.
 
 ```
 protocol/                 계층 간 메시지 정의의 단일 출처
@@ -75,6 +75,7 @@ robots/                   로봇 종류별 펌웨어·ROS 패키지·설정
     firmware/servo/src/   io: 서보 버스 / driver: 서보 인터페이스, Feetech STS 계열 드라이버
   arm/                    로봇팔 (이후 car 등)
     firmware/             노드 펌웨어와 서보 ID 설정 펌웨어 (PlatformIO). src/service: 팔·관절, 서보 ID 설정
+    ros/                  로봇팔 ROS 패키지 (dure_arm): 관절 이름, 모델(URDF), 런치
 tools/                    Python 스크립트 (테스트, 캘리브레이션, 가상 로봇, 디버그 구독기)
   send_node_packet.py     노드 UDP 테스트 패킷 송신
   virtual_node.py         가상 로봇 노드

@@ -12,6 +12,7 @@
   <depend>rclcpp</depend>
   <depend>rclcpp_action</depend>
   <depend>std_msgs</depend>
+  <depend>sensor_msgs</depend>
   <depend>dure_msgs</depend>
   <depend>protobuf-dev</depend>
   <depend>zlib</depend>

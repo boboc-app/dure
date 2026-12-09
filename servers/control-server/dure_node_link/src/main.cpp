@@ -8,10 +8,12 @@
 //   ~/command    (dure_msgs/Command)    Command를 보내고, Ack가 오거나 다시 보내기를 다 한 뒤에 응답한다
 //   ~/stream_setpoint (dure_msgs/Setpoint)  받는 대로 StreamSetpoint를 보낸다
 //   ~/move_to    (dure_msgs/MoveTo 액션) MoveTo를 보내고, State가 알려 오는 진행을 따라가 결과를 정한다
+//   joint_states (sensor_msgs/JointState) State의 위치에 관절 이름을 붙여 낸다. 로봇 단위이고,
+//                                         joint_names 파라미터를 받았을 때만 낸다
 //
 // "~/"로 시작하는 이름은 이 ROS 노드의 것이고(/robot_1/arm/state), 나머지는 로봇의 것이다(/robot_1/estop).
 // 소켓과 패킷 형식, 전송 규칙은 NodeLink가 맡는다 (main은 NodeLink만 안다).
-// 파라미터와 앞으로 더할 인터페이스는 servers/control-server/README.md에 있다.
+// 파라미터는 servers/control-server/README.md에 있다.
 
 #include <chrono>
 #include <cmath>
@@ -19,6 +21,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -30,6 +33,7 @@
 #include "dure_msgs/srv/command.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
 #include "service/node_link.h"
 #include "std_msgs/msg/bool.hpp"
 #include "std_msgs/msg/empty.hpp"
@@ -40,6 +44,7 @@ using dure_msgs::msg::NodeState;
 using dure_msgs::msg::Setpoint;
 using dure_msgs::srv::Command;
 using dure_msgs::action::MoveTo;
+using sensor_msgs::msg::JointState;
 using MoveToHandle = rclcpp_action::ServerGoalHandle<MoveTo>;
 namespace pb = dure::node::v1;
 
@@ -109,6 +114,20 @@ NodeLinkConfig readConfig(rclcpp::Node& node) {
   return config;
 }
 
+// 관절 이름 목록을 읽는다. 비어 있으면 joint_states를 내지 않는다는 뜻이다
+std::vector<std::string> readJointNames(rclcpp::Node& node) {
+  const auto names = node.declare_parameter<std::vector<std::string>>("joint_names", std::vector<std::string>{});
+  if (names.size() > kMaxJoints) {
+    throw std::invalid_argument("파라미터 joint_names: 관절은 " + std::to_string(kMaxJoints) + "개까지다");
+  }
+  std::set<std::string> seen;
+  for (const std::string& name : names) {
+    if (name.empty()) throw std::invalid_argument("파라미터 joint_names: 빈 이름이 있다");
+    if (!seen.insert(name).second) throw std::invalid_argument("파라미터 joint_names: 이름이 겹친다 (" + name + ")");
+  }
+  return names;
+}
+
 class NodeLinkNode : public rclcpp::Node {
  public:
   NodeLinkNode() : Node("node_link"), link_(readConfig(*this)) {
@@ -118,6 +137,8 @@ class NodeLinkNode : public rclcpp::Node {
     if (!(reachTolerance_ > 0)) throw std::invalid_argument("파라미터 reach_tolerance_rad: 0보다 커야 한다");
     if (reachSettleMs < 0) throw std::invalid_argument("파라미터 reach_settle_ms: 0 이상이어야 한다");
     reachSettle_ = std::chrono::milliseconds(reachSettleMs);
+    // 관절 이름은 로봇 종류의 것이라 그 종류의 ROS 패키지가 준다 (순서는 State의 배열과 같다)
+    jointNames_ = readJointNames(*this);
 
     std::string error;
     if (!link_.begin(error)) throw std::runtime_error(error);
@@ -126,6 +147,8 @@ class NodeLinkNode : public rclcpp::Node {
     // 늦게 구독한 쪽도 지금 상태를 알 수 있게 마지막 값을 남겨 둔다
     connectedPublisher_ = create_publisher<std_msgs::msg::Bool>("~/connected", rclcpp::QoS(1).transient_local());
     publishConnected(false);
+    // 로봇 단위 토픽이다. 한 로봇의 링크들이 저마다 자기 관절만 담아 같은 토픽에 낸다
+    if (!jointNames_.empty()) jointStatePublisher_ = create_publisher<JointState>("joint_states", rclcpp::QoS(10));
     estopSubscription_ = create_subscription<std_msgs::msg::Empty>(
         "estop", rclcpp::QoS(10), [this](const std_msgs::msg::Empty&) { onEstop(); });
     // 밀렸으면 마지막 목표값만 쓴다. 발행하는 쪽의 QoS가 어느 쪽이든 받도록 best effort로 구독한다
@@ -158,7 +181,9 @@ class NodeLinkNode : public rclcpp::Node {
 
     Envelope envelope;
     while (link_.receive(envelope, now)) {
-      publishState(envelope);
+      const rclcpp::Time stamp = this->now();  // 받은 시각. 로봇 노드의 시계는 제어 서버와 맞춰져 있지 않다
+      publishState(envelope, stamp);
+      publishJointState(envelope.state(), stamp);
       if (moveTo_ && moveTo_->acked) trackMoveTo(envelope.state(), now);
     }
 
@@ -310,11 +335,11 @@ class NodeLinkNode : public rclcpp::Node {
     moveTo_.reset();
   }
 
-  void publishState(const Envelope& envelope) {
+  void publishState(const Envelope& envelope, const rclcpp::Time& stamp) {
     const pb::State& state = envelope.state();
     lastPositions_.assign(state.positions().begin(), state.positions().end());
     NodeState message;
-    message.header.stamp = now();
+    message.header.stamp = stamp;
     message.robot_id = envelope.robot_id();
     message.node_timestamp_us = envelope.timestamp_us();
     message.safety_state = uint8_t(state.safety_state());
@@ -325,6 +350,22 @@ class NodeLinkNode : public rclcpp::Node {
     message.temps_c.assign(state.temps_c().begin(), state.temps_c().end());
     message.servo_errors.assign(state.servo_errors().begin(), state.servo_errors().end());
     statePublisher_->publish(message);
+  }
+
+  // 관절 이름의 수와 State의 관절 수가 같을 때만 낸다. 어긋난 채로 내면 엉뚱한 관절의 위치가 된다
+  void publishJointState(const pb::State& state, const rclcpp::Time& stamp) {
+    if (!jointStatePublisher_) return;
+    if (size_t(state.positions_size()) != jointNames_.size()) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                           "joint_states를 내지 않는다: joint_names는 %zu개인데 State의 관절은 %d개다",
+                           jointNames_.size(), state.positions_size());
+      return;
+    }
+    JointState message;
+    message.header.stamp = stamp;
+    message.name = jointNames_;
+    message.position.assign(state.positions().begin(), state.positions().end());
+    jointStatePublisher_->publish(message);
   }
 
   void publishConnected(bool connected) {
@@ -368,11 +409,13 @@ class NodeLinkNode : public rclcpp::Node {
   uint32_t reportedDrops_ = 0;
   double reachTolerance_ = 0;
   std::chrono::milliseconds reachSettle_{0};
+  std::vector<std::string> jointNames_;                 // 비어 있으면 joint_states를 내지 않는다
   std::vector<float> lastPositions_;                    // 마지막으로 받은 State의 위치
   std::map<uint32_t, PendingCommand> pendingCommands_;  // cmd_id → 아직 응답하지 않은 command 요청
   std::optional<ActiveMoveTo> moveTo_;
   rclcpp::Publisher<NodeState>::SharedPtr statePublisher_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr connectedPublisher_;
+  rclcpp::Publisher<JointState>::SharedPtr jointStatePublisher_;  // joint_names가 없으면 만들지 않는다
   rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr estopSubscription_;
   rclcpp::Subscription<Setpoint>::SharedPtr setpointSubscription_;
   rclcpp::Service<Command>::SharedPtr commandService_;
