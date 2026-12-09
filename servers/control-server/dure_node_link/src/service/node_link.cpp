@@ -45,6 +45,17 @@ void NodeLink::estop(Clock::time_point now) {
   send(envelope, now);
 }
 
+bool NodeLink::streamSetpoint(const float* targets, size_t count, uint32_t durationMs, Clock::time_point now) {
+  if (count > kMaxJoints) return false;
+  if (estopRemaining_ > 0) return false;  // EStop을 다 보낼 때까지 다른 것은 보내지 않는다 (update() 참고)
+  Envelope envelope;
+  pb::StreamSetpoint* setpoint = envelope.mutable_stream_setpoint();
+  setpoint->mutable_targets()->Add(targets, targets + count);
+  setpoint->set_duration_ms(durationMs);
+  send(envelope, now);
+  return true;
+}
+
 uint32_t NodeLink::command(pb::CommandKind kind) {
   Reliable reliable;
   reliable.cmdId = nextCmdId_++;

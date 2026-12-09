@@ -6,6 +6,7 @@
 //   ~/connected  (std_msgs/Bool)        링크 상태. 바뀔 때 발행하고, 늦게 구독해도 마지막 값을 받는다
 //   estop        (std_msgs/Empty)       받으면 EStop을 보낸다. 로봇 단위라 한 로봇의 링크들이 함께 구독한다
 //   ~/command    (dure_msgs/Command)    Command를 보내고, Ack가 오거나 다시 보내기를 다 한 뒤에 응답한다
+//   ~/stream_setpoint (dure_msgs/Setpoint)  받는 대로 StreamSetpoint를 보낸다
 //
 // "~/"로 시작하는 이름은 이 ROS 노드의 것이고(/robot_1/arm/state), 나머지는 로봇의 것이다(/robot_1/estop).
 // 소켓과 패킷 형식, 전송 규칙은 NodeLink가 맡는다 (main은 NodeLink만 안다).
@@ -19,6 +20,7 @@
 #include <string>
 
 #include "dure_msgs/msg/node_state.hpp"
+#include "dure_msgs/msg/setpoint.hpp"
 #include "dure_msgs/srv/command.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "service/node_link.h"
@@ -28,6 +30,7 @@
 namespace {
 
 using dure_msgs::msg::NodeState;
+using dure_msgs::msg::Setpoint;
 using dure_msgs::srv::Command;
 namespace pb = dure::node::v1;
 
@@ -95,6 +98,9 @@ class NodeLinkNode : public rclcpp::Node {
     publishConnected(false);
     estopSubscription_ = create_subscription<std_msgs::msg::Empty>(
         "estop", rclcpp::QoS(10), [this](const std_msgs::msg::Empty&) { onEstop(); });
+    // 밀렸으면 마지막 목표값만 쓴다. 발행하는 쪽의 QoS가 어느 쪽이든 받도록 best effort로 구독한다
+    setpointSubscription_ = create_subscription<Setpoint>(
+        "~/stream_setpoint", rclcpp::QoS(1).best_effort(), [this](const Setpoint& setpoint) { onSetpoint(setpoint); });
     // 응답은 Ack를 받은 뒤 tick()에서 한다. 콜백에서 기다리면 그동안 Heartbeat와 수신이 멈춘다
     commandService_ = create_service<Command>(
         "~/command", [this](std::shared_ptr<rmw_request_id_t> requestId, std::shared_ptr<Command::Request> request) {
@@ -137,6 +143,17 @@ class NodeLinkNode : public rclcpp::Node {
     link_.estop(now);
     RCLCPP_WARN(get_logger(), "비상정지: EStop을 보낸다%s",
                 link_.connected(now) ? "" : " (로봇 노드와 끊겨 있어 닿지 않을 수 있다)");
+  }
+
+  // 타이머를 기다리지 않고 바로 보낸다. 값이 맞는지는 로봇 노드가 판단한다 (틀리면 무시한다)
+  void onSetpoint(const Setpoint& setpoint) {
+    if (setpoint.targets.size() > kMaxJoints) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000, "stream_setpoint: 관절이 %zu개다. %zu개까지 보낼 수 있다",
+                           setpoint.targets.size(), kMaxJoints);
+      return;
+    }
+    link_.streamSetpoint(setpoint.targets.data(), setpoint.targets.size(), setpoint.duration_ms,
+                         NodeLink::Clock::now());
   }
 
   // 링크의 줄에 세우고, 응답할 곳을 cmd_id로 기억해 둔다. kind가 맞는지는 로봇 노드가 판단한다 (INVALID)
@@ -214,6 +231,7 @@ class NodeLinkNode : public rclcpp::Node {
   rclcpp::Publisher<NodeState>::SharedPtr statePublisher_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr connectedPublisher_;
   rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr estopSubscription_;
+  rclcpp::Subscription<Setpoint>::SharedPtr setpointSubscription_;
   rclcpp::Service<Command>::SharedPtr commandService_;
   rclcpp::TimerBase::SharedPtr tickTimer_;
   rclcpp::TimerBase::SharedPtr dropReportTimer_;

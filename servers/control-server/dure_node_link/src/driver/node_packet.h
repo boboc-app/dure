@@ -16,6 +16,8 @@ constexpr uint32_t kProtocolVersion = 1;
 constexpr size_t kCrcSize = 4;
 // 프로토콜이 정한 최대 길이: nanopb 기준 Envelope 219바이트 + CRC (protocol/node-udp/README.md)
 constexpr size_t kMaxDatagramSize = 219 + kCrcSize;
+// 반복 필드(관절별 값)의 상한. 로봇 노드는 이보다 긴 것을 디코딩하지 못한다 (protocol/node-udp/node.options)
+constexpr size_t kMaxJoints = 8;
 
 enum class DecodeResult : uint8_t {
   kOk = 0,

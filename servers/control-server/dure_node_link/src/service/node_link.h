@@ -7,6 +7,7 @@
 // - 비상정지는 EStop을 바로 한 번 보내고, 잃어버릴 것에 대비해 짧은 간격으로 몇 번 더 보낸다 (Ack가 없다)
 // - Reliable 명령(지금은 Command)은 cmd_id를 매겨 보내고, Ack가 올 때까지 다시 보낸다.
 //   로봇 노드는 마지막 cmd_id 하나로 재전송을 가려내므로, 한 번에 하나씩 순서대로 보낸다
+// - StreamSetpoint는 받는 대로 보낸다 (Ack가 없다). Heartbeat를 겸하므로 보내는 동안에는 Heartbeat가 나가지 않는다
 // - 받은 데이터그램을 검사·디코딩해 State만 넘긴다. 정해 둔 시간 동안 State가 없으면 끊긴 것으로 본다
 // - 로봇 노드는 마지막으로 받은 유효한 패킷의 출발 주소로 State·Ack를 보낸다고 가정한다 (프로토콜 미정).
 //   그래서 소켓 하나로 보내고 받고, 로봇 노드 하나에 링크는 하나만 붙인다
@@ -57,6 +58,10 @@ class NodeLink {
   // 아직 끝나지 않은 Reliable 명령은 버린다 (결과는 acked = false). 이 뒤에 요청한 명령은 EStop을 다 보낸 뒤에 나간다.
   // 걸렸는지는 State의 safety_state로 본다. 해제는 Command(ESTOP_RELEASE)로만 한다
   void estop(Clock::time_point now);
+
+  // 연속 목표값(StreamSetpoint)을 바로 보낸다. 관절 수가 프로토콜의 상한(kMaxJoints)을 넘거나
+  // EStop을 보내는 중이면 보내지 않고 false
+  bool streamSetpoint(const float* targets, size_t count, uint32_t durationMs, Clock::time_point now);
 
   // Command를 보낼 줄에 세우고, 매긴 cmd_id를 돌려준다. 보내는 일은 update()가 한다.
   // 결과는 Ack가 오거나 다시 보내기를 다 한 뒤 takeResult()로 나온다

@@ -1,6 +1,6 @@
 # 제어 서버 (ROS 2)
 
-2026-12-09에 쓴 **초안**이다. ROS 쪽을 어떤 모양으로 만들지와 만드는 순서를 적었고, 구현은 [단계](#단계)를 하나씩 따라가며 한다. 지금은 단계 3까지 만들었다: 로봇 노드가 보낸 State를 ROS 토픽으로 내고, 비상정지를 걸고, 명령(토크, 비상정지 해제)을 보낸다 ([빌드와 실행](#빌드와-실행)). 만들면서 맞지 않는 곳은 고친다.
+2026-12-09에 쓴 **초안**이다. ROS 쪽을 어떤 모양으로 만들지와 만드는 순서를 적었고, 구현은 [단계](#단계)를 하나씩 따라가며 한다. 지금은 단계 4까지 만들었다: 로봇 노드의 상태를 ROS 토픽으로 내고, 비상정지를 걸고, 명령(토크, 비상정지 해제)과 연속 목표값을 보낸다 ([빌드와 실행](#빌드와-실행)). 만들면서 맞지 않는 곳은 고친다.
 
 제어 서버는 제어용 PC에서 도는 ROS 2 노드들을 묶어 부르는 이름이다. 제어 서버라는 프로그램이 따로 있지는 않다. ROS 노드마다 프로세스가 하나씩 뜨고, 런치 파일이 이들을 한꺼번에 띄운다. 그 가운데 로봇 노드와 [노드 UDP 프로토콜](../../protocol/node-udp/)로 주고받는 **노드 링크**를 먼저 만든다. 원격조작·궤적·데이터 기록·관제 연동은 노드 링크가 내놓는 ROS 인터페이스 위에 올린다.
 
@@ -19,7 +19,7 @@
 
 ## 빌드와 실행
 
-지금은 로봇 노드가 보낸 State가 ROS 토픽으로 나오고, 토픽으로 비상정지를 걸고, 서비스로 푸는 데까지 볼 수 있다. 로봇팔 펌웨어는 아직 제어 채널을 열지 않으므로, 로봇 노드 자리에는 [가상 로봇 노드](../../tools/#virtual_nodepy)를 둔다.
+지금은 로봇 노드가 보낸 State가 ROS 토픽으로 나오고, 토픽으로 비상정지를 걸고, 서비스로 풀고, 목표값을 흘려 보내 관절을 움직이는 데까지 볼 수 있다. 로봇팔 펌웨어는 아직 제어 채널을 열지 않으므로, 로봇 노드 자리에는 [가상 로봇 노드](../../tools/#virtual_nodepy)를 둔다.
 
 Ubuntu 24.04에서 한다 (Windows는 WSL2). [ROS 2 Jazzy의 apt 저장소를 등록](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)한 뒤 설치한다.
 
@@ -56,6 +56,9 @@ ros2 topic pub --once /robot_1/estop std_msgs/msg/Empty
 ros2 topic echo --once --field safety_state /robot_1/arm/state               # 4 (ESTOP)
 ros2 service call /robot_1/arm/command dure_msgs/srv/Command "{kind: 3}"     # acked=True, result=1 (OK)
 ros2 topic echo --once --field safety_state /robot_1/arm/state               # 1 (IDLE)
+
+# 연속 목표값을 초당 30번 보낸다 (Ctrl+C로 멈춘다). state의 positions가 목표로 옮겨 가고 safety_state는 2 (ACTIVE)가 된다
+ros2 topic pub -r 30 /robot_1/arm/stream_setpoint dure_msgs/msg/Setpoint "{targets: [1.0, -1.0, 0.5, 0.0, 0.0, 0.0], duration_ms: 50}"
 ```
 
 노드 링크는 이렇게 찍고(시각은 뺐다), `state`에는 가상 로봇 노드가 보낸 값이 초당 50번 나온다 (`safety_state: 1`은 IDLE).
@@ -92,6 +95,8 @@ positions:
 | 링크가 둘인 채로 비상정지를 건다: `ros2 topic pub --once -w 2 /robot_1/estop std_msgs/msg/Empty` | 두 링크가 저마다 EStop을 보내 두 로봇 노드가 모두 ESTOP이 된다. 네임스페이스가 다른 로봇(`/robot_2`)은 그대로다. `-w 2`는 구독자 둘이 다 붙은 뒤에 발행하라는 뜻이다 |
 | 가상 로봇 노드를 끈 채 `command`를 부른다 | 약 0.6초 뒤 `acked=False`로 응답한다. 그동안 링크는 같은 cmd_id로 11번 보낸다 |
 | 없는 종류로 부른다 (`"{kind: 9}"`) | 로봇 노드가 INVALID로 답한다 (`acked=True, result=3`) |
+| 목표값을 보내는 동안 가상 로봇 노드의 출력을 본다 | `stream_setpoint=`만 늘고 `heartbeat=`는 멈춘다. 발행을 멈추면 Heartbeat가 다시 나간다 |
+| 비상정지를 건 채 목표값을 보낸다 | 가상 로봇 노드가 `무시 estop=...`으로 세고 움직이지 않는다 |
 | `robot_id`나 `host`를 빼고 띄운다 | `시작하지 못했다: 파라미터 robot_id: 1 이상의 정수가 필요하다`를 찍고 끝난다 |
 
 ## 결정
@@ -128,7 +133,7 @@ robots/arm/ros/              (이후) 로봇팔 전용 ROS 패키지: 관절 이
 
 ## ROS 인터페이스
 
-지금 있는 것은 `state`, `connected`, `estop`, `command`다. 나머지는 [단계](#단계)에 따라 더하고, `dure_msgs`의 인터페이스도 그때 더한다.
+지금 있는 것은 `state`, `connected`, `estop`, `command`, `stream_setpoint`다. 나머지는 [단계](#단계)에 따라 더하고, `dure_msgs`의 인터페이스도 그때 더한다.
 
 이름은 링크 ROS 노드의 것이다 (코드에서는 `~/state`, 실제 이름은 `/robot_1/arm/state`). `estop`과 `joint_states`만 로봇의 것이다 (`/robot_1/estop`). 한 로봇의 링크들이 같은 토픽을 쓴다.
 
@@ -181,6 +186,7 @@ float32[] positions         # 지금 위치 [rad]
 - 비상정지가 걸리면 그때까지 끝나지 않은 `command`는 `acked = false`로 끝난다. 줄에 남아 있던 ESTOP_RELEASE가 뒤늦게 나가 비상정지를 푸는 일을 막는다. 비상정지 뒤에 부른 `command`는 EStop을 다 보낸 다음에 나간다
 - `joint_states`는 `position`만 채운다. `loads`는 토크가 아니라 비율이라 `effort`에 넣지 않는다. `joint_names`의 수가 State의 관절 수와 다르면 내지 않는다. 메시지 하나에는 그 로봇 노드의 관절만 들어 있고, 관절 이름은 한 로봇 안에서 겹치지 않아야 한다
 - ESTOP 해제와 토크는 `command`라서 로봇 노드마다 따로 보낸다. 거는 것만 로봇 단위다
+- `stream_setpoint`는 받는 대로 보내고, 밀렸으면 마지막 것만 보낸다. Ack가 없으므로 로봇 노드가 무시했는지(관절 수가 다르다, ESTOP 중이다)는 `state`로 본다. 관절이 프로토콜의 상한(8개)을 넘으면 링크가 보내지 않고 경고한다
 - 표준 액션(`control_msgs/action/FollowJointTrajectory`)은 쓰지 않는다. 점 하나만 받는 반쪽 구현이 되기 때문이다. ros2_control을 얹을 때 함께 들어온다
 
 ### `move_to`의 흐름
@@ -193,7 +199,7 @@ float32[] positions         # 지금 위치 [rad]
 
 ## 링크가 맡는 전송 규칙
 
-프로토콜의 [전송 규칙](../../protocol/node-udp/#전송-규칙-메시지-타입--부류-코드의-매핑-표로-관리)에서 제어 서버 쪽 몫이다. 모두 `NodeLink` 안에 둔다. 지금은 Heartbeat·EStop·Command 송신과 State·Ack 수신, 수신 검사가 있다 (StreamSetpoint와 MoveTo는 아직 없다).
+프로토콜의 [전송 규칙](../../protocol/node-udp/#전송-규칙-메시지-타입--부류-코드의-매핑-표로-관리)에서 제어 서버 쪽 몫이다. 모두 `NodeLink` 안에 둔다. 지금은 Heartbeat·EStop·Command·StreamSetpoint 송신과 State·Ack 수신, 수신 검사가 있다 (MoveTo는 아직 없다).
 
 | 부류 | 링크가 하는 일 |
 |---|---|
@@ -240,7 +246,7 @@ float32[] positions         # 지금 위치 [rad]
 | 1 | 패키지 뼈대(`dure_msgs`, `dure_node_link`)와 빌드. Heartbeat 송신, State 수신 → `state`, `connected` | State 송신 | 만듦 (가상 로봇 노드로 확인) |
 | 2 | `estop` | EStop 수신 → ESTOP 고정 | 만듦 (가상 로봇 노드로 확인) |
 | 3 | Reliable 전송, `command` | Command 처리, Ack 송신 | 만듦 (가상 로봇 노드로 확인) |
-| 4 | `stream_setpoint` | StreamSetpoint 처리 | |
+| 4 | `stream_setpoint` | StreamSetpoint 처리 | 만듦 (가상 로봇 노드로 확인) |
 | 5 | `move_to` | MoveTo 처리, `cmd_status` 보고 | |
 | 6 | `joint_states`, 로봇팔 ROS 패키지 (관절 이름, 런치, 로봇팔의 URDF) | | |
 

@@ -4,10 +4,11 @@
 지금은 제어 서버의 노드 링크를 확인하는 데 필요한 만큼만 한다.
 - 받은 데이터그램을 펌웨어와 같은 순서로 검사하고 결과별로 센다
 - 유효한 패킷을 받으면 그 출발 주소를 기억해, 그리로 State를 주기적으로 보낸다
-- EStop을 받으면 안전 상태를 ESTOP으로 고정한다
+- StreamSetpoint를 받으면 지금 위치에서 목표까지 정해 준 시간에 걸쳐 곧게 움직인다 (IDLE이었으면 ACTIVE가 된다)
+- EStop을 받으면 그 자리에 멈추고 안전 상태를 ESTOP으로 고정한다. ESTOP 중에는 목표값을 무시한다
 - Command를 받으면 적용하고 Ack를 보낸다. 같은 cmd_id가 또 오면 재전송으로 보고, 다시 적용하지 않고 Ack만 다시 보낸다.
   ESTOP_RELEASE는 ESTOP을 풀어 IDLE로 돌린다. 토크는 흉내 내지 않는다 (TORQUE_ON·OFF는 OK만 답한다)
-나머지 명령(MoveTo, StreamSetpoint)은 받아서 세기만 한다. 관절은 움직이지 않고 안전 상태는 IDLE에서 시작한다.
+MoveTo는 받아서 세기만 한다. 관절 한계, 속도 제한, 통신이 끊겼을 때의 TIMEOUT, FAULT는 흉내 내지 않는다.
 """
 
 from __future__ import annotations
@@ -41,27 +42,68 @@ def check_packet(pb, data: bytes, robot_id: int):
     return envelope, "ok"
 
 
-def make_state(pb, joints: int):
-    """움직이지 않는 로봇의 State. 배열의 자리를 구별할 수 있게 관절마다 위치를 다르게 둔다"""
-    return pb.State(
-        positions=[0.1 * (i + 1) for i in range(joints)],
-        loads=[0.0] * joints,
-        temps_c=[25] * joints,
-        servo_errors=[0] * joints,
-        safety_state=pb.SAFETY_STATE_IDLE,
-    )
+class Robot:
+    """움직이는 척하는 로봇: 안전 상태와 관절 위치를 갖고 명령을 적용한다. 시각은 부르는 쪽이 단조 시계로 준다"""
 
+    def __init__(self, pb, joints: int):
+        self.pb = pb
+        self.safety_state = pb.SAFETY_STATE_IDLE
+        # 배열의 자리를 구별할 수 있게 관절마다 시작 위치를 다르게 둔다
+        self.positions = [0.1 * (i + 1) for i in range(joints)]
+        self.motion = None  # 움직이는 중이면 (출발 위치, 목표 위치, 출발 시각, 걸리는 시간 [s])
 
-def apply_command(pb, state, kind: int):
-    """Command를 적용한다. (AckResult, 한 일)"""
-    if kind == pb.COMMAND_KIND_ESTOP_RELEASE:
-        if state.safety_state != pb.SAFETY_STATE_ESTOP:
-            return pb.ACK_RESULT_OK, "ESTOP이 아니어서 그대로다"
-        state.safety_state = pb.SAFETY_STATE_IDLE
-        return pb.ACK_RESULT_OK, "ESTOP을 풀었다"
-    if kind in (pb.COMMAND_KIND_TORQUE_ON, pb.COMMAND_KIND_TORQUE_OFF):
-        return pb.ACK_RESULT_OK, "토크는 흉내 내지 않는다"
-    return pb.ACK_RESULT_INVALID, "모르는 kind다"
+    def advance(self, now: float) -> None:
+        """지금 시각의 위치로 옮긴다. 목표에 닿았으면 움직임을 끝낸다"""
+        if self.motion is None:
+            return
+        start, targets, started, duration = self.motion
+        ratio = 1.0 if duration <= 0 else min(1.0, (now - started) / duration)
+        self.positions = [a + (b - a) * ratio for a, b in zip(start, targets)]
+        if ratio >= 1.0:
+            self.motion = None
+
+    def state(self, now: float):
+        self.advance(now)
+        joints = len(self.positions)
+        return self.pb.State(
+            positions=self.positions,
+            loads=[0.0] * joints,
+            temps_c=[25] * joints,
+            servo_errors=[0] * joints,
+            safety_state=self.safety_state,
+        )
+
+    def estop(self, now: float) -> bool:
+        """그 자리에 멈추고 ESTOP으로 고정한다. 새로 걸렸으면 True"""
+        self.advance(now)
+        self.motion = None
+        if self.safety_state == self.pb.SAFETY_STATE_ESTOP:
+            return False
+        self.safety_state = self.pb.SAFETY_STATE_ESTOP
+        return True
+
+    def stream_setpoint(self, setpoint, now: float):
+        """연속 목표값을 적용한다. 적용하지 않았으면 그 사유"""
+        if self.safety_state == self.pb.SAFETY_STATE_ESTOP:
+            return "estop"
+        if len(setpoint.targets) != len(self.positions):
+            return "joint_count"
+        self.advance(now)  # 진행 중이던 움직임은 지금 위치에서 새 목표로 바뀐다
+        self.motion = (self.positions, list(setpoint.targets), now, setpoint.duration_ms / 1000)
+        self.safety_state = self.pb.SAFETY_STATE_ACTIVE
+        return None
+
+    def command(self, kind: int):
+        """Command를 적용한다. (AckResult, 한 일)"""
+        pb = self.pb
+        if kind == pb.COMMAND_KIND_ESTOP_RELEASE:
+            if self.safety_state != pb.SAFETY_STATE_ESTOP:
+                return pb.ACK_RESULT_OK, "ESTOP이 아니어서 그대로다"
+            self.safety_state = pb.SAFETY_STATE_IDLE
+            return pb.ACK_RESULT_OK, "ESTOP을 풀었다"
+        if kind in (pb.COMMAND_KIND_TORQUE_ON, pb.COMMAND_KIND_TORQUE_OFF):
+            return pb.ACK_RESULT_OK, "토크는 흉내 내지 않는다"
+        return pb.ACK_RESULT_INVALID, "모르는 kind다"
 
 
 def enum_name(enum, value: int) -> str:
@@ -125,7 +167,7 @@ def main() -> int:
         sys.exit(f"UDP {args.port}번 포트를 열지 못했다 ({e})")
     print(f"[virtual] robot_id={args.robot_id}, 관절 {args.joints}개, UDP {args.port}번 포트에서 수신")
 
-    state = make_state(pb, args.joints)
+    robot = Robot(pb, args.joints)
     period_s = 1.0 / args.state_hz
     start = time.monotonic()
     peer = None  # State를 보낼 주소: 마지막으로 받은 유효한 패킷의 출발 주소
@@ -133,10 +175,11 @@ def main() -> int:
     seq = 0
     received = Counter()  # 유효한 패킷, 메시지별
     dropped = Counter()  # 버린 데이터그램, 사유별
+    ignored = Counter()  # 유효하지만 적용하지 않은 목표값, 사유별
     sent = Counter()  # 보낸 패킷, 메시지별
     next_state = start
     next_report = start + REPORT_INTERVAL_S
-    reported = ({}, {}, {})  # 마지막으로 출력한 누적 수
+    reported = ({}, {}, {}, {})  # 마지막으로 출력한 누적 수
 
     def send(address, **body) -> None:
         nonlocal seq
@@ -152,7 +195,8 @@ def main() -> int:
         sent[envelope.WhichOneof("body")] += 1
 
     def summary() -> str:
-        return f"받음 {format_counts(received)} | 버림 {format_counts(dropped)} | 보냄 {format_counts(sent)}"
+        skipped = f" | 무시 {format_counts(ignored)}" if ignored else ""
+        return f"받음 {format_counts(received)} | 버림 {format_counts(dropped)}{skipped} | 보냄 {format_counts(sent)}"
 
     try:
         while True:
@@ -163,6 +207,7 @@ def main() -> int:
                 # +1: 최대 길이를 넘는 데이터그램을 알아보기 위함
                 data, address = sock.recvfrom(MAX_DATAGRAM_SIZE + 1)
                 envelope, result = check_packet(pb, data, args.robot_id)
+                now = time.monotonic()
                 if envelope is None:
                     dropped[result] += 1
                 else:
@@ -171,14 +216,18 @@ def main() -> int:
                     if address != peer:
                         print(f"[virtual] 제어 서버 {address[0]}:{address[1]} → State를 그리로 보낸다")
                         peer = address
-                        next_state = time.monotonic()
-                    if body == "estop" and state.safety_state != pb.SAFETY_STATE_ESTOP:
-                        state.safety_state = pb.SAFETY_STATE_ESTOP
-                        print("[virtual] EStop을 받았다 → ESTOP 고정")
+                        next_state = now
+                    if body == "estop":
+                        if robot.estop(now):
+                            print("[virtual] EStop을 받았다 → ESTOP 고정")
+                    elif body == "stream_setpoint":
+                        reason = robot.stream_setpoint(envelope.stream_setpoint, now)
+                        if reason:
+                            ignored[reason] += 1
                     elif body == "command":
                         command = envelope.command
                         if last_command is None or command.cmd_id != last_command[0]:
-                            ack_result, note = apply_command(pb, state, command.kind)
+                            ack_result, note = robot.command(command.kind)
                             last_command = (command.cmd_id, ack_result)
                             print(
                                 f"[virtual] Command {enum_name(pb.CommandKind, command.kind)} (cmd_id={command.cmd_id})"
@@ -189,12 +238,12 @@ def main() -> int:
 
             now = time.monotonic()
             if peer and now >= next_state:
-                send(peer, state=state)
+                send(peer, state=robot.state(now))
                 next_state = max(next_state + period_s, now)  # 밀렸으면 몰아서 보내지 않는다
 
             if now >= next_report:
                 next_report = now + REPORT_INTERVAL_S
-                snapshot = (dict(received), dict(dropped), dict(sent))
+                snapshot = (dict(received), dict(dropped), dict(ignored), dict(sent))
                 if snapshot != reported:  # 바뀌었을 때만 출력한다
                     reported = snapshot
                     print(f"[virtual] {summary()}")
