@@ -4,11 +4,14 @@
 지금은 제어 서버의 노드 링크를 확인하는 데 필요한 만큼만 한다.
 - 받은 데이터그램을 펌웨어와 같은 순서로 검사하고 결과별로 센다
 - 유효한 패킷을 받으면 그 출발 주소를 기억해, 그리로 State를 주기적으로 보낸다
-- StreamSetpoint를 받으면 지금 위치에서 목표까지 정해 준 시간에 걸쳐 곧게 움직인다 (IDLE이었으면 ACTIVE가 된다)
-- EStop을 받으면 그 자리에 멈추고 안전 상태를 ESTOP으로 고정한다. ESTOP 중에는 목표값을 무시한다
-- Command를 받으면 적용하고 Ack를 보낸다. 같은 cmd_id가 또 오면 재전송으로 보고, 다시 적용하지 않고 Ack만 다시 보낸다.
+- MoveTo와 StreamSetpoint를 받으면 지금 위치에서 목표까지 정해 준 시간에 걸쳐 곧게 움직인다 (IDLE이었으면 ACTIVE가
+  된다). 새로 온 것이 진행 중이던 것을 대체한다
+- MoveTo는 State의 cmd_id와 cmd_status로 진행을 알린다: RUNNING, 다 가면 DONE, 도중에 StreamSetpoint가 오면 PREEMPTED
+- EStop을 받으면 그 자리에 멈추고 안전 상태를 ESTOP으로 고정한다. 진행 중이던 MoveTo는 FAILED가 된다.
+  ESTOP 중에는 StreamSetpoint를 무시하고 MoveTo에는 REJECTED로 답한다
+- MoveTo와 Command에는 Ack를 보낸다. 같은 cmd_id가 또 오면 재전송으로 보고, 다시 적용하지 않고 Ack만 다시 보낸다.
   ESTOP_RELEASE는 ESTOP을 풀어 IDLE로 돌린다. 토크는 흉내 내지 않는다 (TORQUE_ON·OFF는 OK만 답한다)
-MoveTo는 받아서 세기만 한다. 관절 한계, 속도 제한, 통신이 끊겼을 때의 TIMEOUT, FAULT는 흉내 내지 않는다.
+관절 한계, 속도 제한, 통신이 끊겼을 때의 TIMEOUT, FAULT는 흉내 내지 않는다.
 """
 
 from __future__ import annotations
@@ -51,6 +54,8 @@ class Robot:
         # 배열의 자리를 구별할 수 있게 관절마다 시작 위치를 다르게 둔다
         self.positions = [0.1 * (i + 1) for i in range(joints)]
         self.motion = None  # 움직이는 중이면 (출발 위치, 목표 위치, 출발 시각, 걸리는 시간 [s])
+        self.cmd_id = 0  # 추적 중인 MoveTo (0 = 없음)
+        self.cmd_status = pb.CMD_STATUS_UNSPECIFIED
 
     def advance(self, now: float) -> None:
         """지금 시각의 위치로 옮긴다. 목표에 닿았으면 움직임을 끝낸다"""
@@ -61,6 +66,8 @@ class Robot:
         self.positions = [a + (b - a) * ratio for a, b in zip(start, targets)]
         if ratio >= 1.0:
             self.motion = None
+            if self.cmd_status == self.pb.CMD_STATUS_RUNNING:
+                self.cmd_status = self.pb.CMD_STATUS_DONE
 
     def state(self, now: float):
         self.advance(now)
@@ -71,12 +78,16 @@ class Robot:
             temps_c=[25] * joints,
             servo_errors=[0] * joints,
             safety_state=self.safety_state,
+            cmd_id=self.cmd_id,
+            cmd_status=self.cmd_status,
         )
 
     def estop(self, now: float) -> bool:
         """그 자리에 멈추고 ESTOP으로 고정한다. 새로 걸렸으면 True"""
         self.advance(now)
         self.motion = None
+        if self.cmd_status == self.pb.CMD_STATUS_RUNNING:
+            self.cmd_status = self.pb.CMD_STATUS_FAILED
         if self.safety_state == self.pb.SAFETY_STATE_ESTOP:
             return False
         self.safety_state = self.pb.SAFETY_STATE_ESTOP
@@ -89,9 +100,25 @@ class Robot:
         if len(setpoint.targets) != len(self.positions):
             return "joint_count"
         self.advance(now)  # 진행 중이던 움직임은 지금 위치에서 새 목표로 바뀐다
+        if self.cmd_status == self.pb.CMD_STATUS_RUNNING:
+            self.cmd_status = self.pb.CMD_STATUS_PREEMPTED
         self.motion = (self.positions, list(setpoint.targets), now, setpoint.duration_ms / 1000)
         self.safety_state = self.pb.SAFETY_STATE_ACTIVE
         return None
+
+    def move_to(self, move_to, now: float):
+        """MoveTo를 적용한다. (AckResult, 한 일)"""
+        pb = self.pb
+        if self.safety_state == pb.SAFETY_STATE_ESTOP:
+            return pb.ACK_RESULT_REJECTED, "ESTOP 중이다"
+        if len(move_to.targets) != len(self.positions):
+            return pb.ACK_RESULT_INVALID, f"관절이 {len(move_to.targets)}개다"
+        self.advance(now)  # 진행 중이던 움직임은 지금 위치에서 새 목표로 바뀐다
+        self.motion = (self.positions, list(move_to.targets), now, move_to.duration_ms / 1000)
+        self.cmd_id = move_to.cmd_id
+        self.cmd_status = pb.CMD_STATUS_RUNNING
+        self.safety_state = pb.SAFETY_STATE_ACTIVE
+        return pb.ACK_RESULT_OK, f"{move_to.duration_ms} ms에 걸쳐 움직인다"
 
     def command(self, kind: int):
         """Command를 적용한다. (AckResult, 한 일)"""
@@ -171,7 +198,8 @@ def main() -> int:
     period_s = 1.0 / args.state_hz
     start = time.monotonic()
     peer = None  # State를 보낼 주소: 마지막으로 받은 유효한 패킷의 출발 주소
-    last_command = None  # 마지막으로 적용한 Command의 (cmd_id, AckResult). 같은 cmd_id가 또 오면 재전송이다
+    # 마지막으로 적용한 Reliable 명령(MoveTo, Command)의 (cmd_id, AckResult). 같은 cmd_id가 또 오면 재전송이다
+    last_reliable = None
     seq = 0
     received = Counter()  # 유효한 패킷, 메시지별
     dropped = Counter()  # 버린 데이터그램, 사유별
@@ -224,17 +252,19 @@ def main() -> int:
                         reason = robot.stream_setpoint(envelope.stream_setpoint, now)
                         if reason:
                             ignored[reason] += 1
-                    elif body == "command":
-                        command = envelope.command
-                        if last_command is None or command.cmd_id != last_command[0]:
-                            ack_result, note = robot.command(command.kind)
-                            last_command = (command.cmd_id, ack_result)
-                            print(
-                                f"[virtual] Command {enum_name(pb.CommandKind, command.kind)} (cmd_id={command.cmd_id})"
-                                f" → {enum_name(pb.AckResult, ack_result)}: {note}"
-                            )
+                    elif body in ("command", "move_to"):
+                        cmd_id = getattr(envelope, body).cmd_id
+                        if last_reliable is None or cmd_id != last_reliable[0]:
+                            if body == "command":
+                                name = f"Command {enum_name(pb.CommandKind, envelope.command.kind)}"
+                                ack_result, note = robot.command(envelope.command.kind)
+                            else:
+                                name = "MoveTo"
+                                ack_result, note = robot.move_to(envelope.move_to, now)
+                            last_reliable = (cmd_id, ack_result)
+                            print(f"[virtual] {name} (cmd_id={cmd_id}) → {enum_name(pb.AckResult, ack_result)}: {note}")
                         # 재전송이면 다시 적용하지 않고 기억해 둔 결과만 다시 보낸다
-                        send(address, ack=pb.Ack(cmd_id=command.cmd_id, result=last_command[1]))
+                        send(address, ack=pb.Ack(cmd_id=cmd_id, result=last_reliable[1]))
 
             now = time.monotonic()
             if peer and now >= next_state:

@@ -10,6 +10,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/NodeState.msg"
   "msg/Setpoint.msg"
   "srv/Command.srv"
+  "action/MoveTo.action"
   DEPENDENCIES std_msgs
 )
 

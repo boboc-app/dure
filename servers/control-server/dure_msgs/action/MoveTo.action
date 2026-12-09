@@ -1,0 +1,18 @@
+# 지점 간 이동. protocol/node-udp의 MoveTo를 보내고, 로봇 노드가 State로 알려 오는 진행(cmd_id, cmd_status)을 따라간다.
+# 새 목표를 보내면 진행 중이던 목표는 PREEMPTED로 끝난다. 취소는 받지 않는다 (프로토콜에 정지 명령이 없다).
+
+float32[] targets           # 관절별 절대 목표 위치 [rad]. 그 로봇 노드의 관절 수와 같아야 한다
+uint32 duration_ms          # 모든 관절이 이 시간에 맞춰 함께 도착한다
+---
+uint8 OUTCOME_ARRIVED = 1       # 도착: 로봇 노드가 끝났다고 알렸고(DONE) 위치가 목표의 허용 오차 안이다
+uint8 OUTCOME_REJECTED = 2      # 로봇 노드가 거부했다 (Ack REJECTED. 예: ESTOP 중)
+uint8 OUTCOME_INVALID = 3       # 명령이 잘못됐다 (Ack INVALID. 예: 관절 수가 다르다)
+uint8 OUTCOME_NO_ACK = 4        # Ack를 받지 못했다. 적용됐는지 알 수 없다
+uint8 OUTCOME_FAILED = 5        # 로봇 노드가 실패를 알렸다 (FAILED)
+uint8 OUTCOME_PREEMPTED = 6     # 다른 명령이 대체했다
+uint8 OUTCOME_NOT_REACHED = 7   # 로봇 노드는 끝났다고 알렸지만 위치가 목표에 들어오지 않았다
+uint8 OUTCOME_LOST = 8          # 끝을 보지 못했다: 연결이 끊겼거나 로봇 노드가 이 명령을 더는 추적하지 않는다
+uint8 outcome                   # ARRIVED만 성공(SUCCEEDED)이고 나머지는 ABORTED로 끝난다
+float32[] positions             # 끝났을 때의 위치 [rad]
+---
+float32[] positions             # 지금 위치 [rad]

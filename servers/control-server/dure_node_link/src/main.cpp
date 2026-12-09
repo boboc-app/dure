@@ -7,22 +7,29 @@
 //   estop        (std_msgs/Empty)       받으면 EStop을 보낸다. 로봇 단위라 한 로봇의 링크들이 함께 구독한다
 //   ~/command    (dure_msgs/Command)    Command를 보내고, Ack가 오거나 다시 보내기를 다 한 뒤에 응답한다
 //   ~/stream_setpoint (dure_msgs/Setpoint)  받는 대로 StreamSetpoint를 보낸다
+//   ~/move_to    (dure_msgs/MoveTo 액션) MoveTo를 보내고, State가 알려 오는 진행을 따라가 결과를 정한다
 //
 // "~/"로 시작하는 이름은 이 ROS 노드의 것이고(/robot_1/arm/state), 나머지는 로봇의 것이다(/robot_1/estop).
 // 소켓과 패킷 형식, 전송 규칙은 NodeLink가 맡는다 (main은 NodeLink만 안다).
 // 파라미터와 앞으로 더할 인터페이스는 servers/control-server/README.md에 있다.
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
+#include "dure_msgs/action/move_to.hpp"
 #include "dure_msgs/msg/node_state.hpp"
 #include "dure_msgs/msg/setpoint.hpp"
 #include "dure_msgs/srv/command.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "rclcpp_action/rclcpp_action.hpp"
 #include "service/node_link.h"
 #include "std_msgs/msg/bool.hpp"
 #include "std_msgs/msg/empty.hpp"
@@ -32,6 +39,8 @@ namespace {
 using dure_msgs::msg::NodeState;
 using dure_msgs::msg::Setpoint;
 using dure_msgs::srv::Command;
+using dure_msgs::action::MoveTo;
+using MoveToHandle = rclcpp_action::ServerGoalHandle<MoveTo>;
 namespace pb = dure::node::v1;
 
 // dure_msgs의 상수는 node.proto의 enum 값을 옮겨 적은 것이다. 어긋나면 여기서 빌드가 실패한다
@@ -55,6 +64,20 @@ static_assert(Command::Response::RESULT_INVALID == pb::ACK_RESULT_INVALID);
 
 constexpr auto kTickPeriod = std::chrono::milliseconds(5);        // 소켓을 읽고 보낼 것을 보내는 주기
 constexpr auto kDropReportPeriod = std::chrono::milliseconds(1000);  // 버린 데이터그램을 알리는 주기
+
+const char* outcomeName(uint8_t outcome) {
+  switch (outcome) {
+    case MoveTo::Result::OUTCOME_ARRIVED: return "ARRIVED";
+    case MoveTo::Result::OUTCOME_REJECTED: return "REJECTED";
+    case MoveTo::Result::OUTCOME_INVALID: return "INVALID";
+    case MoveTo::Result::OUTCOME_NO_ACK: return "NO_ACK";
+    case MoveTo::Result::OUTCOME_FAILED: return "FAILED";
+    case MoveTo::Result::OUTCOME_PREEMPTED: return "PREEMPTED";
+    case MoveTo::Result::OUTCOME_NOT_REACHED: return "NOT_REACHED";
+    case MoveTo::Result::OUTCOME_LOST: return "LOST";
+    default: return "?";
+  }
+}
 
 // 파라미터를 읽는다. 틀린 값이면 이유를 담아 던진다
 NodeLinkConfig readConfig(rclcpp::Node& node) {
@@ -89,6 +112,13 @@ NodeLinkConfig readConfig(rclcpp::Node& node) {
 class NodeLinkNode : public rclcpp::Node {
  public:
   NodeLinkNode() : Node("node_link"), link_(readConfig(*this)) {
+    // 도달 판정: 로봇 노드가 DONE을 알린 뒤 이 시간 안에 모든 관절이 허용 오차 안에 들어와야 한다 (임시값)
+    reachTolerance_ = declare_parameter<double>("reach_tolerance_rad", 0.05);
+    const int64_t reachSettleMs = declare_parameter<int64_t>("reach_settle_ms", 500);
+    if (!(reachTolerance_ > 0)) throw std::invalid_argument("파라미터 reach_tolerance_rad: 0보다 커야 한다");
+    if (reachSettleMs < 0) throw std::invalid_argument("파라미터 reach_settle_ms: 0 이상이어야 한다");
+    reachSettle_ = std::chrono::milliseconds(reachSettleMs);
+
     std::string error;
     if (!link_.begin(error)) throw std::runtime_error(error);
 
@@ -106,6 +136,12 @@ class NodeLinkNode : public rclcpp::Node {
         "~/command", [this](std::shared_ptr<rmw_request_id_t> requestId, std::shared_ptr<Command::Request> request) {
           onCommand(*requestId, *request);
         });
+    moveToServer_ = rclcpp_action::create_server<MoveTo>(
+        this, "~/move_to",
+        [this](const rclcpp_action::GoalUUID&, std::shared_ptr<const MoveTo::Goal> goal) { return onMoveToGoal(*goal); },
+        // 프로토콜에 정지 명령이 없어 취소는 받지 않는다
+        [](std::shared_ptr<MoveToHandle>) { return rclcpp_action::CancelResponse::REJECT; },
+        [this](std::shared_ptr<MoveToHandle> handle) { startMoveTo(std::move(handle)); });
 
     const NodeLinkConfig& config = link_.config();
     RCLCPP_INFO(get_logger(), "robot_id=%u, 로봇 노드 %s:%u", config.robotId, config.host.c_str(), config.port);
@@ -121,10 +157,19 @@ class NodeLinkNode : public rclcpp::Node {
     link_.update(now);
 
     Envelope envelope;
-    while (link_.receive(envelope, now)) publishState(envelope);
+    while (link_.receive(envelope, now)) {
+      publishState(envelope);
+      if (moveTo_ && moveTo_->acked) trackMoveTo(envelope.state(), now);
+    }
 
     ReliableResult result;
-    while (link_.takeResult(result)) respondCommand(result);
+    while (link_.takeResult(result)) {
+      if (moveTo_ && result.cmdId == moveTo_->cmdId) {
+        onMoveToAck(result, now);
+      } else {
+        respondCommand(result);
+      }
+    }
 
     const bool connected = link_.connected(now);
     if (connected == connected_) return;
@@ -133,6 +178,8 @@ class NodeLinkNode : public rclcpp::Node {
     } else {
       RCLCPP_WARN(get_logger(), "로봇 노드와 끊겼다 (%lld ms 동안 State가 없다)",
                   static_cast<long long>(link_.config().linkTimeout.count()));
+      // 움직이기 시작한 MoveTo의 끝을 볼 수 없게 됐다 (Ack 전이면 링크가 NO_ACK로 끝낸다)
+      if (moveTo_ && moveTo_->acked) finishMoveTo(MoveTo::Result::OUTCOME_LOST);
     }
     publishConnected(connected);
   }
@@ -182,8 +229,90 @@ class NodeLinkNode : public rclcpp::Node {
     pendingCommands_.erase(found);
   }
 
+  // 관절 수가 프로토콜의 상한 안이면 받는다. 그 로봇 노드에 맞는 값인지는 로봇 노드가 판단한다 (INVALID)
+  rclcpp_action::GoalResponse onMoveToGoal(const MoveTo::Goal& goal) {
+    if (goal.targets.empty() || goal.targets.size() > kMaxJoints) {
+      RCLCPP_WARN(get_logger(), "move_to: 관절이 %zu개다. 1~%zu개여야 한다", goal.targets.size(), kMaxJoints);
+      return rclcpp_action::GoalResponse::REJECT;
+    }
+    return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
+  }
+
+  // 진행 중이던 목표는 새 목표가 대체한다 (로봇 노드의 규칙과 같다)
+  void startMoveTo(std::shared_ptr<MoveToHandle> handle) {
+    if (moveTo_) finishMoveTo(MoveTo::Result::OUTCOME_PREEMPTED);
+    const MoveTo::Goal& goal = *handle->get_goal();
+    ActiveMoveTo moveTo;
+    moveTo.cmdId = link_.moveTo(goal.targets.data(), goal.targets.size(), goal.duration_ms);
+    moveTo.handle = std::move(handle);
+    moveTo_ = std::move(moveTo);
+  }
+
+  // Ack가 OK면 로봇 노드가 움직이기 시작했다. 그 뒤는 State를 보고 따라간다 (trackMoveTo)
+  void onMoveToAck(const ReliableResult& result, NodeLink::Clock::time_point now) {
+    if (!result.acked) return finishMoveTo(MoveTo::Result::OUTCOME_NO_ACK);
+    if (result.result == pb::ACK_RESULT_REJECTED) return finishMoveTo(MoveTo::Result::OUTCOME_REJECTED);
+    if (result.result != pb::ACK_RESULT_OK) return finishMoveTo(MoveTo::Result::OUTCOME_INVALID);
+    moveTo_->acked = true;
+    moveTo_->ackedAt = now;
+  }
+
+  // State 하나를 보고 MoveTo의 진행을 따라간다. 끝났으면 결과를 정한다
+  void trackMoveTo(const pb::State& state, NodeLink::Clock::time_point now) {
+    ActiveMoveTo& moveTo = *moveTo_;
+    if (state.cmd_id() != moveTo.cmdId) {
+      // 로봇 노드가 이 명령을 추적하지 않는다. Ack보다 먼저 보낸 State일 수 있어, 한 번도 보지 못했으면 잠시 기다린다
+      if (!moveTo.seen && now - moveTo.ackedAt < link_.config().linkTimeout) return;
+      // 다른 번호면 다른 MoveTo가 대체한 것이고, 0이면 로봇 노드가 잊었다 (다시 시작했다)
+      return finishMoveTo(state.cmd_id() != 0 ? MoveTo::Result::OUTCOME_PREEMPTED : MoveTo::Result::OUTCOME_LOST);
+    }
+    moveTo.seen = true;
+
+    switch (state.cmd_status()) {
+      case pb::CMD_STATUS_FAILED:
+        return finishMoveTo(MoveTo::Result::OUTCOME_FAILED);
+      case pb::CMD_STATUS_PREEMPTED:
+        return finishMoveTo(MoveTo::Result::OUTCOME_PREEMPTED);
+      case pb::CMD_STATUS_DONE:
+        // 도달했는지는 제어 서버가 판단한다. 서보가 뒤따라오는 시간을 조금 준다
+        if (reached(state, *moveTo.handle->get_goal())) return finishMoveTo(MoveTo::Result::OUTCOME_ARRIVED);
+        if (!moveTo.doneAt) moveTo.doneAt = now;
+        if (now - *moveTo.doneAt >= reachSettle_) return finishMoveTo(MoveTo::Result::OUTCOME_NOT_REACHED);
+        break;
+      default:
+        break;
+    }
+
+    auto feedback = std::make_shared<MoveTo::Feedback>();
+    feedback->positions = lastPositions_;
+    moveTo.handle->publish_feedback(feedback);
+  }
+
+  bool reached(const pb::State& state, const MoveTo::Goal& goal) const {
+    if (size_t(state.positions_size()) != goal.targets.size()) return false;
+    for (size_t i = 0; i < goal.targets.size(); ++i) {
+      if (!(std::fabs(state.positions(int(i)) - goal.targets[i]) <= reachTolerance_)) return false;
+    }
+    return true;
+  }
+
+  void finishMoveTo(uint8_t outcome) {
+    auto result = std::make_shared<MoveTo::Result>();
+    result->outcome = outcome;
+    result->positions = lastPositions_;
+    if (outcome == MoveTo::Result::OUTCOME_ARRIVED) {
+      RCLCPP_INFO(get_logger(), "MoveTo(cmd_id=%u): %s", moveTo_->cmdId, outcomeName(outcome));
+      moveTo_->handle->succeed(result);
+    } else {
+      RCLCPP_WARN(get_logger(), "MoveTo(cmd_id=%u): %s", moveTo_->cmdId, outcomeName(outcome));
+      moveTo_->handle->abort(result);
+    }
+    moveTo_.reset();
+  }
+
   void publishState(const Envelope& envelope) {
     const pb::State& state = envelope.state();
+    lastPositions_.assign(state.positions().begin(), state.positions().end());
     NodeState message;
     message.header.stamp = now();
     message.robot_id = envelope.robot_id();
@@ -224,15 +353,30 @@ class NodeLinkNode : public rclcpp::Node {
     uint8_t kind = 0;
   };
 
+  // 진행 중인 move_to 목표. 한 번에 하나다
+  struct ActiveMoveTo {
+    std::shared_ptr<MoveToHandle> handle;
+    uint32_t cmdId = 0;
+    bool acked = false;  // Ack OK를 받았다 (로봇 노드가 움직이기 시작했다)
+    bool seen = false;   // State에서 이 cmd_id를 본 적이 있다
+    NodeLink::Clock::time_point ackedAt;
+    std::optional<NodeLink::Clock::time_point> doneAt;  // 처음 DONE을 본 시각
+  };
+
   NodeLink link_;
   bool connected_ = false;
   uint32_t reportedDrops_ = 0;
+  double reachTolerance_ = 0;
+  std::chrono::milliseconds reachSettle_{0};
+  std::vector<float> lastPositions_;                    // 마지막으로 받은 State의 위치
   std::map<uint32_t, PendingCommand> pendingCommands_;  // cmd_id → 아직 응답하지 않은 command 요청
+  std::optional<ActiveMoveTo> moveTo_;
   rclcpp::Publisher<NodeState>::SharedPtr statePublisher_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr connectedPublisher_;
   rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr estopSubscription_;
   rclcpp::Subscription<Setpoint>::SharedPtr setpointSubscription_;
   rclcpp::Service<Command>::SharedPtr commandService_;
+  rclcpp_action::Server<MoveTo>::SharedPtr moveToServer_;
   rclcpp::TimerBase::SharedPtr tickTimer_;
   rclcpp::TimerBase::SharedPtr dropReportTimer_;
 };

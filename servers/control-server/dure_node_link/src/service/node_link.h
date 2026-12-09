@@ -5,7 +5,7 @@
 //
 // - 다른 패킷을 보내지 않은 채 Heartbeat 주기가 지나면 Heartbeat를 보낸다
 // - 비상정지는 EStop을 바로 한 번 보내고, 잃어버릴 것에 대비해 짧은 간격으로 몇 번 더 보낸다 (Ack가 없다)
-// - Reliable 명령(지금은 Command)은 cmd_id를 매겨 보내고, Ack가 올 때까지 다시 보낸다.
+// - Reliable 명령(MoveTo, Command)은 cmd_id를 매겨 보내고, Ack가 올 때까지 다시 보낸다.
 //   로봇 노드는 마지막 cmd_id 하나로 재전송을 가려내므로, 한 번에 하나씩 순서대로 보낸다
 // - StreamSetpoint는 받는 대로 보낸다 (Ack가 없다). Heartbeat를 겸하므로 보내는 동안에는 Heartbeat가 나가지 않는다
 // - 받은 데이터그램을 검사·디코딩해 State만 넘긴다. 정해 둔 시간 동안 State가 없으면 끊긴 것으로 본다
@@ -63,9 +63,12 @@ class NodeLink {
   // EStop을 보내는 중이면 보내지 않고 false
   bool streamSetpoint(const float* targets, size_t count, uint32_t durationMs, Clock::time_point now);
 
-  // Command를 보낼 줄에 세우고, 매긴 cmd_id를 돌려준다. 보내는 일은 update()가 한다.
-  // 결과는 Ack가 오거나 다시 보내기를 다 한 뒤 takeResult()로 나온다
+  // Reliable 명령(Command, MoveTo)을 보낼 줄에 세우고, 매긴 cmd_id를 돌려준다. 보내는 일은 update()가 한다.
+  // 결과는 Ack가 오거나 다시 보내기를 다 한 뒤 takeResult()로 나온다.
+  // MoveTo의 Ack는 움직이기 시작했다는 뜻이다. 그 뒤의 진행은 State의 cmd_id와 cmd_status로 본다.
+  // count는 kMaxJoints 이하여야 한다
   uint32_t command(dure::node::v1::CommandKind kind);
+  uint32_t moveTo(const float* targets, size_t count, uint32_t durationMs);
 
   // 끝난 Reliable 명령의 결과를 하나 꺼낸다. 없으면 false
   bool takeResult(ReliableResult& out);
@@ -88,6 +91,7 @@ class NodeLink {
   };
 
   void send(Envelope& envelope, Clock::time_point now);
+  uint32_t takeCmdId();
   void updateReliable(Clock::time_point now);
   void finishReliable(bool acked, dure::node::v1::AckResult result);
 

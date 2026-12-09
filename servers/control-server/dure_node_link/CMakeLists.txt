@@ -8,6 +8,7 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rclcpp_action REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(dure_msgs REQUIRED)
 find_package(ZLIB REQUIRED)
@@ -47,6 +48,7 @@ target_link_libraries(node_link PRIVATE
   node_proto
   ZLIB::ZLIB
   rclcpp::rclcpp
+  rclcpp_action::rclcpp_action
   ${std_msgs_TARGETS}
   ${dure_msgs_TARGETS}
 )

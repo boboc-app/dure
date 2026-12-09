@@ -58,13 +58,30 @@ bool NodeLink::streamSetpoint(const float* targets, size_t count, uint32_t durat
 
 uint32_t NodeLink::command(pb::CommandKind kind) {
   Reliable reliable;
-  reliable.cmdId = nextCmdId_++;
-  if (nextCmdId_ == 0) nextCmdId_ = 1;
+  reliable.cmdId = takeCmdId();
   pb::Command* command = reliable.envelope.mutable_command();
   command->set_cmd_id(reliable.cmdId);
   command->set_kind(kind);
   reliable_.push_back(std::move(reliable));
   return reliable_.back().cmdId;
+}
+
+uint32_t NodeLink::moveTo(const float* targets, size_t count, uint32_t durationMs) {
+  Reliable reliable;
+  reliable.cmdId = takeCmdId();
+  pb::MoveTo* moveTo = reliable.envelope.mutable_move_to();
+  moveTo->set_cmd_id(reliable.cmdId);
+  moveTo->mutable_targets()->Add(targets, targets + count);
+  moveTo->set_duration_ms(durationMs);
+  reliable_.push_back(std::move(reliable));
+  return reliable_.back().cmdId;
+}
+
+// MoveTo와 Command가 함께 쓰는 번호를 하나 매긴다 (0 = 없음은 건너뛴다)
+uint32_t NodeLink::takeCmdId() {
+  const uint32_t cmdId = nextCmdId_++;
+  if (nextCmdId_ == 0) nextCmdId_ = 1;
+  return cmdId;
 }
 
 bool NodeLink::takeResult(ReliableResult& out) {

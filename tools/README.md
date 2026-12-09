@@ -69,15 +69,16 @@ python tools/send_node_packet.py 192.168.0.42 estop --count 5 --interval-ms 10
 
 ## virtual_node.py
 
-로봇 노드(펌웨어) 자리에 서는 가상 로봇 노드. 실물 없이 [제어 서버](../servers/control-server/)의 노드 링크를 띄워 볼 때 쓴다. 지금은 제어 서버의 [단계](../servers/control-server/#단계) 4까지에 필요한 만큼만 한다.
+로봇 노드(펌웨어) 자리에 서는 가상 로봇 노드. 실물 없이 [제어 서버](../servers/control-server/)의 노드 링크를 띄워 볼 때 쓴다. 지금은 제어 서버의 [단계](../servers/control-server/#단계) 5까지에 필요한 만큼만 한다.
 
 - 받은 데이터그램을 펌웨어와 같은 순서로 검사하고(길이 → CRC-32 → 디코딩 → `version` → `robot_id` → 방향), 받은 것은 메시지별로, 버린 것은 사유별로 세어 바뀌면 1초마다 출력한다
 - 유효한 패킷을 받으면 그 출발 주소로 State를 주기적으로 보낸다. 처음 위치는 관절 순서대로 0.1, 0.2, ... rad이고 `safety_state`는 IDLE이다. 온도는 25로 고정이다
-- StreamSetpoint를 받으면 지금 위치에서 목표까지 `duration_ms`에 걸쳐 곧게 움직이고 ACTIVE가 된다. 관절 수가 다르거나 ESTOP 중이면 무시하고 사유별로 센다 (`무시 joint_count=...`)
+- MoveTo와 StreamSetpoint를 받으면 지금 위치에서 목표까지 `duration_ms`에 걸쳐 곧게 움직이고 ACTIVE가 된다. 새로 온 것이 진행 중이던 것을 대체한다
+- MoveTo의 진행은 State의 `cmd_id`와 `cmd_status`로 알린다: RUNNING, 다 가면 DONE, 도중에 StreamSetpoint가 오면 PREEMPTED, 비상정지가 걸리면 FAILED
+- StreamSetpoint는 관절 수가 다르거나 ESTOP 중이면 무시하고 사유별로 센다 (`무시 joint_count=...`). MoveTo에는 그럴 때 INVALID·REJECTED로 답한다
 - EStop을 받으면 그 자리에 멈추고 `safety_state`를 ESTOP으로 고정한다
 - Command를 받으면 적용하고 Ack를 보낸다. ESTOP_RELEASE는 ESTOP을 풀어 IDLE로 돌린다. 토크는 흉내 내지 않아서 TORQUE_ON·OFF에는 OK만 답한다. 모르는 종류에는 INVALID로 답한다
-- 같은 cmd_id의 Command가 또 오면 재전송으로 보고, 다시 적용하지 않고 기억해 둔 Ack만 다시 보낸다 (마지막 cmd_id 하나만 기억한다)
-- MoveTo는 세기만 한다. 내용을 검사하거나 실행하지 않고 Ack도 보내지 않는다
+- 같은 cmd_id의 MoveTo·Command가 또 오면 재전송으로 보고, 다시 적용하지 않고 기억해 둔 Ack만 다시 보낸다 (마지막 cmd_id 하나만 기억한다)
 - 관절 한계, 속도 제한, 통신이 끊겼을 때의 TIMEOUT, FAULT는 흉내 내지 않는다
 
 ```bash
