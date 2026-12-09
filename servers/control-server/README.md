@@ -21,9 +21,9 @@
 | 항목 | 결정 | 이유 |
 |---|---|---|
 | 링크의 단위 | 로봇 노드 1개에 링크 ROS 노드 1개 | 로봇 노드가 늘면 같은 ROS 노드를 더 띄우면 되고, 노드 수가 코드에 들어가지 않는다 |
-| 칩이 여러 개인 로봇 | 제어 서버와 직접 통신하는 칩은 저마다 로봇 노드다 (ID, 안전 집행, 링크가 따로). 로봇은 제어 서버에서 네임스페이스로 묶는다: `robot_<번호>/<부위>` (예: `/robot_1/arm`). 다른 칩에 유선으로 매달린 칩은 그 로봇 노드의 장치다 | 프로토콜과 펌웨어가 로봇의 구성을 몰라도 된다. 부위마다 펌웨어가 따로이고(`robots/{종류}`), 통신이 끊기면 칩마다 스스로 멈춘다. 매달린 칩은 서보처럼 펌웨어의 `io`·`driver`가 다루므로 서버에서는 보이지 않는다 |
+| 칩이 여러 개인 로봇 | 제어 서버와 직접 통신하는 칩은 저마다 로봇 노드다 (ID, 안전 집행, 링크가 따로). 로봇은 제어 서버에서 네임스페이스로 묶는다: `robot_<번호>/<부위>` (예: `/robot_1/arm`. 부위 이름은 로봇 구성이 정한다). 다른 칩에 유선으로 매달린 칩은 그 로봇 노드의 장치다 | 프로토콜과 펌웨어가 로봇의 구성을 몰라도 된다. 부위마다 펌웨어가 따로이고(`robots/{종류}`), 통신이 끊기면 칩마다 스스로 멈춘다. 매달린 칩은 서보처럼 펌웨어의 `io`·`driver`가 다루므로 서버에서는 보이지 않는다 |
 | ROS 인터페이스 | 프로토콜 메시지를 그대로 옮긴다 (`dure_msgs`). 관절 수는 배열 길이다 | 서버는 로봇 종류를 몰라야 한다. 프로토콜이 이미 로봇 종류와 무관하게 설계되어 있다 |
-| 표준 메시지 | `joint_states`만 낸다. `state`에서 만들고, 관절 이름은 파라미터로 받는다 | RViz 같은 표준 도구가 쓴다. 관절 이름은 로봇 종류의 것이라 서버 코드에 두지 않는다 |
+| 표준 메시지 | `joint_states`만 낸다. `state`에서 만들고, 관절 이름은 파라미터로 받는다. 로봇 단위 토픽이라 링크마다 자기 관절만 담아 같은 토픽에 낸다 | RViz 같은 표준 도구가 쓴다. 로봇 모델(URDF)은 부위가 아니라 로봇 전체의 것이다. 관절 이름은 로봇 종류의 것이라 서버 코드에 두지 않는다 |
 | ros2_control | 지금은 쓰지 않는다 | ros2_control은 주기마다 관절 값을 읽고 쓰는 모델이라, 로봇 노드가 보간하는 MoveTo와 Command·EStop·안전 상태가 들어갈 자리가 없다. 궤적 컨트롤러나 MoveIt이 필요해지면 링크 위에 얹는다 |
 | 코드 계층 | 펌웨어와 같이 `io` → `driver` → `service`. ROS(rclcpp)는 `main`만 안다 | [설계 원칙](../../README.md#설계-원칙). 링크의 규칙을 ROS 없이 시험할 수 있다 |
 | 프로토콜 코드 | 빌드할 때 `protocol/node-udp/node.proto`에서 protoc로 만든다 | 생성 코드는 커밋하지 않는다 |
@@ -51,22 +51,22 @@ robots/arm/ros/              (이후) 로봇팔 전용 ROS 패키지: 관절 이
 
 ## ROS 인터페이스
 
-이름은 링크 ROS 노드의 네임스페이스 기준이다 (예: `/robot_1/arm/state`). `estop`만 로봇 단위다 (예: `/robot_1/estop`). 한 로봇의 링크들이 같은 토픽을 구독해, 한 번 발행하면 그 로봇의 모든 로봇 노드에 EStop이 간다.
+이름은 링크 ROS 노드의 네임스페이스 기준이다 (예: `/robot_1/arm/state`). `estop`과 `joint_states`만 로봇 단위다 (예: `/robot_1/estop`). 한 로봇의 링크들이 같은 토픽을 쓴다.
 
 | 이름 | 종류 | 타입 | 프로토콜 |
 |---|---|---|---|
-| `state` | 토픽 (발행) | `dure_msgs/msg/RobotState` | State를 받을 때마다 |
-| `joint_states` | 토픽 (발행) | `sensor_msgs/msg/JointState` | State의 `positions`. `joint_names`가 있을 때만 |
+| `state` | 토픽 (발행) | `dure_msgs/msg/NodeState` | State를 받을 때마다 |
+| `joint_states` | 토픽 (발행, 로봇 단위) | `sensor_msgs/msg/JointState` | State의 `positions`. `joint_names`가 있을 때만 |
 | `connected` | 토픽 (발행) | `std_msgs/msg/Bool` | 링크 상태가 바뀔 때. 마지막 값을 유지한다 |
-| `estop` | 토픽 (구독) | `std_msgs/msg/Empty` | EStop |
+| `estop` | 토픽 (구독, 로봇 단위) | `std_msgs/msg/Empty` | EStop. 한 번 발행하면 그 로봇의 모든 로봇 노드에 간다 |
 | `command` | 서비스 | `dure_msgs/srv/Command` | Command → Ack |
 | `stream_setpoint` | 토픽 (구독) | `dure_msgs/msg/Setpoint` | StreamSetpoint |
 | `move_to` | 액션 | `dure_msgs/action/MoveTo` | MoveTo → Ack → State의 `cmd_status` |
 
 ```
-# msg/RobotState.msg: State 그대로
+# msg/NodeState.msg: 로봇 노드 하나의 State 그대로
 std_msgs/Header header      # stamp = 제어 서버가 받은 시각
-uint32 robot_id
+uint32 robot_id             # Envelope.robot_id (로봇 노드의 번호)
 uint64 node_timestamp_us    # Envelope.timestamp_us (로봇 노드 부팅 후 경과 시간)
 uint8 safety_state          # SAFETY_STATE_* 상수
 uint32 cmd_id               # 추적 중인 MoveTo (0 = 없음)
@@ -97,7 +97,8 @@ float32[] positions         # 지금 위치 [rad]
 
 - `estop`을 토픽으로 둔 이유: 프로토콜의 EStop에는 Ack가 없다. 걸렸는지는 `state`의 `safety_state`로 본다
 - `command`는 Ack가 오거나 재전송을 다 할 때까지 기다렸다가 응답한다 (임시값으로 최대 0.5초)
-- `joint_states`는 `position`만 채운다. `loads`는 토크가 아니라 비율이라 `effort`에 넣지 않는다. `joint_names`의 수가 State의 관절 수와 다르면 내지 않는다
+- `joint_states`는 `position`만 채운다. `loads`는 토크가 아니라 비율이라 `effort`에 넣지 않는다. `joint_names`의 수가 State의 관절 수와 다르면 내지 않는다. 메시지 하나에는 그 로봇 노드의 관절만 들어 있고, 관절 이름은 한 로봇 안에서 겹치지 않아야 한다
+- ESTOP 해제와 토크는 `command`라서 로봇 노드마다 따로 보낸다. 거는 것만 로봇 단위다
 - 표준 액션(`control_msgs/action/FollowJointTrajectory`)은 쓰지 않는다. 점 하나만 받는 반쪽 구현이 되기 때문이다. ros2_control을 얹을 때 함께 들어온다
 
 ### `move_to`의 흐름
@@ -128,7 +129,7 @@ float32[] positions         # 지금 위치 [rad]
 | `robot_id` | (필수) | 1 이상. 로봇 노드 설정의 `node.robot_id`. 로봇 노드마다 다르다 |
 | `host` | (필수) | 로봇 노드 IP |
 | `port` | 47000 | 로봇 노드 설정의 `control.port` (임시값) |
-| `joint_names` | (없음) | 관절 이름 목록. 로봇 종류의 ROS 패키지가 준다 |
+| `joint_names` | (없음) | 이 로봇 노드의 관절 이름 목록. 로봇 종류의 ROS 패키지가 준다 |
 | `heartbeat_period_ms` | 100 | 임시값 |
 | `link_timeout_ms` | 500 | 임시값 |
 | `retry_interval_ms`, `retry_count` | 50, 10 | Reliable 재전송. 임시값 |
@@ -156,9 +157,9 @@ float32[] positions         # 지금 위치 [rad]
 | 3 | Reliable 전송, `command` | Command 처리, Ack 송신 |
 | 4 | `stream_setpoint` | StreamSetpoint 처리 |
 | 5 | `move_to` | MoveTo 처리, `cmd_status` 보고 |
-| 6 | `joint_states`, 로봇팔 ROS 패키지 (관절 이름, 런치, URDF) | |
+| 6 | `joint_states`, 로봇팔 ROS 패키지 (관절 이름, 런치, 로봇팔의 URDF) | |
 
-그 뒤: 두 번째 로봇 노드(주행부)를 붙일 때 로봇 구성 런치(어느 로봇 노드들이 한 로봇인지), 원격조작 ROS 노드, 관제 브리지([`fleet-mqtt`](../../protocol/fleet-mqtt/) 설계 뒤), 기록(rosbag), ros2_control.
+그 뒤: 두 번째 로봇 노드(주행부)를 붙일 때 로봇 구성(어느 로봇 노드들이 한 로봇인지, 부위를 어떻게 붙였는지: 런치와 로봇 전체 URDF), 원격조작 ROS 노드, 관제 브리지([`fleet-mqtt`](../../protocol/fleet-mqtt/) 설계 뒤), 기록(rosbag), ros2_control.
 
 ## 아직 정하지 않은 것
 
@@ -171,5 +172,8 @@ float32[] positions         # 지금 위치 [rad]
 - 프로토콜의 `robot_id`를 `node_id`로 바꿀지 (필드 번호는 그대로라 패킷은 같다). 두 번째 로봇 노드를 붙일 때 정한다
 - 부위 사이의 연동: 한 로봇 노드가 FAULT·ESTOP일 때 같은 로봇의 다른 로봇 노드도 세울지. 제어 서버를 거치므로 보장은 되지 않는다. 보장이 필요하면 전원을 끊는 배선으로 한다
 - 관절 위치가 아닌 명령(주행부의 속도 등): 프로토콜에 메시지를 더할 때 ROS 인터페이스도 함께 더한다
+- 로봇 구성을 둘 곳: 부위(`robots/arm`, `robots/car`)를 조립한 로봇의 런치·URDF
+- 로봇 단위의 상태 요약(모든 부위가 연결됐는지, 가장 나쁜 안전 상태)과 여러 부위에 걸친 명령(토크, ESTOP 해제)을 누가 맡을지: 관제 브리지, 또는 로봇마다 두는 ROS 노드
+- 부위에 걸친 동시 동작: MoveTo의 "함께 도착"은 로봇 노드 하나 안에서만 지켜진다. 부위 사이는 제어 서버가 따로 보내므로 어긋날 수 있다
 - 수신 통계와 서보 온도·에러를 내놓는 방법 (로그, 진단 토픽)
 - 토픽 QoS
