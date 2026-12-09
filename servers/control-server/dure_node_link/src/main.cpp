@@ -4,7 +4,8 @@
 //
 //   ~/state      (dure_msgs/NodeState)  로봇 노드가 보낸 State. 받을 때마다 발행한다
 //   ~/connected  (std_msgs/Bool)        링크 상태. 바뀔 때 발행하고, 늦게 구독해도 마지막 값을 받는다
-//   estop        (std_msgs/Empty)       받으면 EStop을 보낸다. 로봇 단위라 한 로봇의 링크들이 함께 구독한다
+//   estop        (std_msgs/Empty)       받으면 로봇 노드가 ESTOP을 알릴 때까지 EStop을 보낸다.
+//                                       로봇 단위라 한 로봇의 링크들이 함께 구독한다
 //   ~/command    (dure_msgs/Command)    Command를 보내고, Ack가 오거나 다시 보내기를 다 한 뒤에 응답한다
 //   ~/stream_setpoint (dure_msgs/Setpoint)  받는 대로 StreamSetpoint를 보낸다
 //   ~/move_to    (dure_msgs/MoveTo 액션) MoveTo를 보내고, State가 알려 오는 진행을 따라가 결과를 정한다
@@ -196,6 +197,8 @@ class NodeLinkNode : public rclcpp::Node {
       }
     }
 
+    reportEstop(now);
+
     const bool connected = link_.connected(now);
     if (connected == connected_) return;
     if (connected) {
@@ -209,12 +212,24 @@ class NodeLinkNode : public rclcpp::Node {
     publishConnected(connected);
   }
 
-  // 타이머를 기다리지 않고 바로 보낸다. 남은 횟수는 tick()이 보낸다
+  // 타이머를 기다리지 않고 바로 보낸다. 나머지는 tick()이 로봇 노드가 ESTOP을 알릴 때까지 보낸다
   void onEstop() {
     const auto now = NodeLink::Clock::now();
+    if (!link_.estopPending()) estopAt_ = now;
     link_.estop(now);
     RCLCPP_WARN(get_logger(), "비상정지: EStop을 보낸다%s",
-                link_.connected(now) ? "" : " (로봇 노드와 끊겨 있어 닿지 않을 수 있다)");
+                link_.connected(now) ? "" : " (로봇 노드와 끊겨 있다. 다시 붙으면 걸린다)");
+  }
+
+  // 비상정지가 걸렸는지 알린다. 걸리지 않은 채 시간이 지나면 계속 보내는 중임을 알린다
+  void reportEstop(NodeLink::Clock::time_point now) {
+    const bool pending = link_.estopPending();
+    if (estopPending_ && !pending) RCLCPP_INFO(get_logger(), "비상정지가 걸렸다 (로봇 노드가 ESTOP을 알렸다)");
+    estopPending_ = pending;
+    if (pending && now - estopAt_ > link_.config().linkTimeout) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                           "로봇 노드가 ESTOP을 알리지 않는다. 알릴 때까지 EStop을 계속 보내고, 다른 명령은 받지 않는다");
+    }
   }
 
   // 타이머를 기다리지 않고 바로 보낸다. 값이 맞는지는 로봇 노드가 판단한다 (틀리면 무시한다)
@@ -230,6 +245,7 @@ class NodeLinkNode : public rclcpp::Node {
 
   // 링크의 줄에 세우고, 응답할 곳을 cmd_id로 기억해 둔다. kind가 맞는지는 로봇 노드가 판단한다 (INVALID)
   void onCommand(const rmw_request_id_t& requestId, const Command::Request& request) {
+    if (link_.estopPending()) RCLCPP_WARN(get_logger(), "command: 비상정지를 거는 중이라 보내지 않는다");
     const uint32_t cmdId = link_.command(static_cast<pb::CommandKind>(request.kind));
     pendingCommands_[cmdId] = PendingCommand{requestId, request.kind};
   }
@@ -266,6 +282,7 @@ class NodeLinkNode : public rclcpp::Node {
   // 진행 중이던 목표는 새 목표가 대체한다 (로봇 노드의 규칙과 같다)
   void startMoveTo(std::shared_ptr<MoveToHandle> handle) {
     if (moveTo_) finishMoveTo(MoveTo::Result::OUTCOME_PREEMPTED);
+    if (link_.estopPending()) RCLCPP_WARN(get_logger(), "move_to: 비상정지를 거는 중이라 보내지 않는다");
     const MoveTo::Goal& goal = *handle->get_goal();
     ActiveMoveTo moveTo;
     moveTo.cmdId = link_.moveTo(goal.targets.data(), goal.targets.size(), goal.duration_ms);
@@ -406,6 +423,8 @@ class NodeLinkNode : public rclcpp::Node {
 
   NodeLink link_;
   bool connected_ = false;
+  bool estopPending_ = false;            // 지난 tick에서 비상정지를 거는 중이었나
+  NodeLink::Clock::time_point estopAt_;  // 지금 거는 비상정지를 처음 받은 시각
   uint32_t reportedDrops_ = 0;
   double reachTolerance_ = 0;
   std::chrono::milliseconds reachSettle_{0};

@@ -4,7 +4,8 @@ namespace {
 
 namespace pb = dure::node::v1;
 
-// EStop을 보내는 횟수와 간격. 프로토콜은 "여러 번 연달아"까지만 정했다 (임시값)
+// EStop을 연달아 보내는 횟수와 간격. 프로토콜은 "여러 번 연달아"까지만 정했다 (임시값).
+// 이만큼 보낸 뒤에도 ESTOP이 확인되지 않으면 Heartbeat 주기로 계속 보낸다
 constexpr int kEstopSendCount = 5;
 constexpr auto kEstopInterval = std::chrono::milliseconds(10);
 
@@ -20,10 +21,11 @@ bool NodeLink::begin(std::string& error) {
 }
 
 void NodeLink::update(Clock::time_point now) {
-  if (estopRemaining_ > 0) {
-    // EStop을 다 보낼 때까지 다른 것은 보내지 않는다. 뒤따라온 ESTOP_RELEASE가 남은 EStop에 다시 걸리지 않게 한다
-    if (now - *lastSentAt_ < kEstopInterval) return;
-    --estopRemaining_;
+  if (estopPending()) {
+    // 비상정지를 거는 중에는 EStop만 보낸다. Heartbeat 자리도 EStop이 채운다
+    const bool burst = estopRemaining_ > 0;
+    if (now - *lastSentAt_ < (burst ? kEstopInterval : config_.heartbeatPeriod)) return;
+    if (burst) --estopRemaining_;
     Envelope envelope;
     envelope.mutable_estop();
     send(envelope, now);
@@ -40,6 +42,7 @@ void NodeLink::estop(Clock::time_point now) {
   // 먼저 요청된 Reliable 명령은 그만 보낸다. 남겨 두면 줄에 있던 ESTOP_RELEASE가 이 비상정지를 풀 수 있다
   while (!reliable_.empty()) finishReliable(false, pb::ACK_RESULT_UNSPECIFIED);
   estopRemaining_ = kEstopSendCount - 1;  // 진행 중이던 것이 있으면 처음부터 다시 센다
+  estopConfirmed_ = false;
   Envelope envelope;
   envelope.mutable_estop();
   send(envelope, now);
@@ -47,7 +50,7 @@ void NodeLink::estop(Clock::time_point now) {
 
 bool NodeLink::streamSetpoint(const float* targets, size_t count, uint32_t durationMs, Clock::time_point now) {
   if (count > kMaxJoints) return false;
-  if (estopRemaining_ > 0) return false;  // EStop을 다 보낼 때까지 다른 것은 보내지 않는다 (update() 참고)
+  if (estopPending()) return false;
   Envelope envelope;
   pb::StreamSetpoint* setpoint = envelope.mutable_stream_setpoint();
   setpoint->mutable_targets()->Add(targets, targets + count);
@@ -59,6 +62,7 @@ bool NodeLink::streamSetpoint(const float* targets, size_t count, uint32_t durat
 uint32_t NodeLink::command(pb::CommandKind kind) {
   Reliable reliable;
   reliable.cmdId = takeCmdId();
+  if (refuseReliable(reliable.cmdId)) return reliable.cmdId;
   pb::Command* command = reliable.envelope.mutable_command();
   command->set_cmd_id(reliable.cmdId);
   command->set_kind(kind);
@@ -69,6 +73,7 @@ uint32_t NodeLink::command(pb::CommandKind kind) {
 uint32_t NodeLink::moveTo(const float* targets, size_t count, uint32_t durationMs) {
   Reliable reliable;
   reliable.cmdId = takeCmdId();
+  if (refuseReliable(reliable.cmdId)) return reliable.cmdId;
   pb::MoveTo* moveTo = reliable.envelope.mutable_move_to();
   moveTo->set_cmd_id(reliable.cmdId);
   moveTo->mutable_targets()->Add(targets, targets + count);
@@ -82,6 +87,15 @@ uint32_t NodeLink::takeCmdId() {
   const uint32_t cmdId = nextCmdId_++;
   if (nextCmdId_ == 0) nextCmdId_ = 1;
   return cmdId;
+}
+
+// 비상정지를 거는 중이면 명령을 받지 않는다. 결과는 "Ack를 받지 못했다"로 바로 나온다
+bool NodeLink::refuseReliable(uint32_t cmdId) {
+  if (!estopPending()) return false;
+  ReliableResult refused;
+  refused.cmdId = cmdId;
+  results_.push_back(refused);
+  return true;
 }
 
 bool NodeLink::takeResult(ReliableResult& out) {
@@ -105,6 +119,8 @@ bool NodeLink::receive(Envelope& out, Clock::time_point now) {
       continue;
     }
     lastStateAt_ = now;
+    // EStop에는 Ack가 없어, 걸렸는지는 State로 확인한다
+    if (out.state().safety_state() == pb::SAFETY_STATE_ESTOP) estopConfirmed_ = true;
     return true;
   }
   return false;

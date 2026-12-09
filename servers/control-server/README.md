@@ -70,6 +70,7 @@ ros2 action send_goal --feedback /robot_1/arm/move_to dure_msgs/action/MoveTo "{
 [INFO] [robot_1.arm]: robot_id=1, 로봇 노드 127.0.0.1:47000
 [INFO] [robot_1.arm]: 로봇 노드와 연결됐다 (State 수신)
 [WARN] [robot_1.arm]: 비상정지: EStop을 보낸다
+[INFO] [robot_1.arm]: 비상정지가 걸렸다 (로봇 노드가 ESTOP을 알렸다)
 [INFO] [robot_1.arm]: Command COMMAND_KIND_ESTOP_RELEASE(3): ACK_RESULT_OK
 ```
 
@@ -99,6 +100,7 @@ positions:
 | 가상 로봇 노드를 끈 채 `command`를 부른다 | 약 0.6초 뒤 `acked=False`로 응답한다. 그동안 링크는 같은 cmd_id로 11번 보낸다 |
 | 없는 종류로 부른다 (`"{kind: 9}"`) | 로봇 노드가 INVALID로 답한다 (`acked=True, result=3`) |
 | 목표값을 보내는 동안 가상 로봇 노드의 출력을 본다 | `stream_setpoint=`만 늘고 `heartbeat=`는 멈춘다. 발행을 멈추면 Heartbeat가 다시 나간다 |
+| 가상 로봇 노드를 끈 채 비상정지를 걸고, 조금 뒤 다시 켠다 | 링크가 `로봇 노드가 ESTOP을 알리지 않는다. 알릴 때까지 EStop을 계속 보내고, 다른 명령은 받지 않는다`를 찍는다. 그동안 `command`는 바로 `acked=False`, `move_to`는 `outcome: 4` (NO_ACK)다. 다시 켜면 가상 로봇 노드가 곧바로 `EStop을 받았다 → ESTOP 고정`을 찍고 `safety_state`가 4가 된다 |
 | 비상정지를 건 채 목표값을 보낸다 | 가상 로봇 노드가 `무시 estop=...`으로 세고 움직이지 않는다 |
 | 비상정지를 건 채 `move_to`를 보낸다 | 로봇 노드가 거부한다: `outcome: 2` (REJECTED), ABORTED |
 | `move_to`의 관절 수를 다르게 준다 (`targets: [0.5, 0, 0]`) | `outcome: 3` (INVALID), ABORTED |
@@ -188,7 +190,7 @@ uint32 duration_ms          # 보간 시간 (발행 주기의 약 1.5배)
 # srv/Command.srv
 uint8 kind                  # KIND_* 상수 (TORQUE_ON, TORQUE_OFF, ESTOP_RELEASE)
 ---
-bool acked                  # false: Ack를 받지 못했다 (다시 보내기를 다 했거나, 비상정지가 걸려 그만 보냈다)
+bool acked                  # false: Ack를 받지 못했다 (다시 보내기를 다 했거나, 비상정지를 걸어서 그만 보냈거나 보내지 않았다)
 uint8 result                # RESULT_* 상수 (OK, REJECTED, INVALID)
 
 # action/MoveTo.action
@@ -202,10 +204,11 @@ float32[] positions         # 지금 위치 [rad]
 ```
 
 - `estop`을 토픽으로 둔 이유: 프로토콜의 EStop에는 Ack가 없다. 걸렸는지는 `state`의 `safety_state`로 본다
-- `estop`을 받았을 때 끊겨 있던 로봇 노드에는 닿지 않는다. 링크는 경고만 남기고, 다시 붙어도 다시 보내지 않는다 ([아직 정하지 않은 것](#아직-정하지-않은-것))
+- `estop`을 받으면 링크는 로봇 노드가 State로 ESTOP을 알릴 때까지 EStop을 계속 보낸다. 그래서 끊겨 있던 로봇 노드도 다시 붙으면 걸린다. 걸렸으면 `비상정지가 걸렸다`를, 0.5초(`link_timeout_ms`)가 지나도 걸리지 않으면 경고를 찍는다
+- 비상정지를 거는 동안(ESTOP을 알릴 때까지)은 EStop만 보낸다. `stream_setpoint`는 버리고, `command`와 `move_to`는 보내지 않고 바로 끝낸다 (`acked = false`, NO_ACK). 풀려면 걸린 것을 확인한 뒤에 ESTOP_RELEASE를 보낸다
 - `command`는 Ack가 오거나 재전송을 다 할 때까지 기다렸다가 응답한다 (임시값으로 약 0.6초: 처음 한 번에 50 ms 간격으로 10번 더). 여러 개가 겹쳐 오면 온 순서대로 하나씩 보내므로 뒤의 것은 그만큼 더 기다린다
 - `kind`가 맞는 값인지는 링크가 보지 않는다. 그대로 보내고 로봇 노드의 판단(INVALID)을 돌려준다
-- 비상정지가 걸리면 그때까지 끝나지 않은 `command`는 `acked = false`로 끝난다. 줄에 남아 있던 ESTOP_RELEASE가 뒤늦게 나가 비상정지를 푸는 일을 막는다. 비상정지 뒤에 부른 `command`는 EStop을 다 보낸 다음에 나간다
+- 비상정지를 걸면 그때까지 끝나지 않은 `command`는 `acked = false`로 끝난다. 줄에 남아 있던 ESTOP_RELEASE가 뒤늦게 나가 비상정지를 푸는 일을 막는다
 - `joint_states`는 `position`만 채운다. `loads`는 토크가 아니라 비율이라 `effort`에 넣지 않는다. `header.stamp`는 `state`와 같이 State를 받은 시각이다. `joint_names`의 수가 State의 관절 수와 다르면 내지 않고 경고를 찍는다. 메시지 하나에는 그 로봇 노드의 관절만 들어 있고, 관절 이름은 한 로봇 안에서 겹치지 않아야 한다
 - ESTOP 해제와 토크는 `command`라서 로봇 노드마다 따로 보낸다. 거는 것만 로봇 단위다
 - `stream_setpoint`는 받는 대로 보내고, 밀렸으면 마지막 것만 보낸다. Ack가 없으므로 로봇 노드가 무시했는지(관절 수가 다르다, ESTOP 중이다)는 `state`로 본다. 관절이 프로토콜의 상한(8개)을 넘으면 링크가 보내지 않고 경고한다
@@ -221,7 +224,7 @@ float32[] positions         # 지금 위치 [rad]
 6. State의 `cmd_id`가 다른 번호로 바뀌면 다른 MoveTo가 대체한 것으로 보고 PREEMPTED, 0이 되거나(로봇 노드가 다시 시작했다) 연결이 끊기면 LOST로 끝낸다
 7. 취소 요청은 받지 않는다. 프로토콜에 정지 명령이 없다 ([아직 정하지 않은 것](#아직-정하지-않은-것))
 
-성공(SUCCEEDED)은 ARRIVED뿐이고, 나머지는 ABORTED로 끝나며 이유는 `outcome`에 있다. 비상정지가 걸리면 Ack를 받기 전의 목표는 NO_ACK로 끝나고([`command`](#ros-인터페이스)와 같다), 움직이던 목표는 로봇 노드가 알리는 대로 끝난다.
+성공(SUCCEEDED)은 ARRIVED뿐이고, 나머지는 ABORTED로 끝나며 이유는 `outcome`에 있다. 비상정지를 걸면 Ack를 받기 전의 목표와 거는 동안에 온 목표는 NO_ACK로 끝나고([`command`](#ros-인터페이스)와 같다), 움직이던 목표는 로봇 노드가 알리는 대로 끝난다.
 
 ## 링크가 맡는 전송 규칙
 
@@ -232,7 +235,7 @@ float32[] positions         # 지금 위치 [rad]
 | Stream (송신) | Heartbeat는 다른 패킷을 보내지 않은 채 주기가 지나면 보낸다. StreamSetpoint는 `stream_setpoint`를 받는 대로 보낸다 |
 | Stream (수신) | State를 받아 올린다. 정해 둔 시간 동안 State가 없으면 끊긴 것으로 본다 |
 | Reliable | cmd_id를 매기고(MoveTo와 Command가 같은 번호 공간), Ack가 올 때까지 다시 보낸다. 횟수를 넘기면 "Ack 없음". 한 번에 하나씩, 요청받은 순서대로 보낸다. 다시 보낼 때 cmd_id는 그대로이고 seq만 새로 매긴다. 기다리는 명령이 아닌 Ack는 버린다 |
-| EStop | 받는 즉시 한 번, 이어서 짧은 간격으로 몇 번 더 보낸다 (모두 5번, 10 ms 간격). 보내는 중에 또 받으면 처음부터 다시 센다. 다 보낼 때까지 다른 패킷은 보내지 않고, 끝나지 않은 Reliable 명령은 버린다 |
+| EStop | 받는 즉시 한 번, 이어서 짧은 간격으로 몇 번 더 보낸다 (모두 5번, 10 ms 간격). 그 뒤에도 State가 ESTOP을 알릴 때까지 Heartbeat 주기로 계속 보낸다 (EStop에는 Ack가 없다). 보내는 중에 또 받으면 처음부터 다시 센다. 5번을 다 보내고 ESTOP도 확인될 때까지 다른 패킷은 보내지 않는다: Heartbeat 자리는 EStop이 채우고, StreamSetpoint는 버리고, 끝나지 않은 Reliable 명령과 새로 온 Reliable 명령은 "Ack 없음"으로 끝낸다 |
 
 수신 검사는 로봇 노드와 같은 순서로 한다: 길이 → CRC-32 → 디코딩 → `version`·`robot_id` → 방향(State, Ack만). 버린 데이터그램은 사유별로 센다.
 
@@ -263,7 +266,8 @@ float32[] positions         # 지금 위치 [rad]
 | 중복 판정 | 로봇 노드는 마지막으로 적용한 cmd_id 하나와 그 Ack만 기억한다. 그래서 링크는 Reliable 명령을 겹쳐 보내지 않는다 |
 | cmd_id의 시작값 | 링크를 띄울 때마다 다른 값(시각으로 만든 값)에서 시작한다. 로봇 노드는 링크가 재시작해도 앞선 cmd_id를 기억하므로, 1부터 다시 매기면 새 명령이 재전송으로 보여 적용되지 않을 수 있다 (`tools`와 같은 방식) |
 | 움직이던 MoveTo에 비상정지가 걸렸을 때 | 로봇 노드가 `cmd_status`를 FAILED로 알린다고 본다 (가상 로봇 노드가 그렇게 한다). 링크는 로봇 노드가 알리는 대로 끝낼 뿐이라, 다르게 정해져도 링크는 그대로다 |
-| EStop을 보내는 횟수와 간격 | 프로토콜은 "여러 번 연달아"까지만 정했다. 5번, 10 ms 간격으로 둔다 (`tools`의 예시와 같은 값) |
+| EStop을 보내는 횟수와 간격 | 프로토콜은 "여러 번 연달아"까지만 정했다. 5번, 10 ms 간격으로 두고(`tools`의 예시와 같은 값), 그 뒤로는 확인될 때까지 Heartbeat 주기로 보낸다 |
+| EStop이 걸렸는지 확인하는 법 | EStop에는 Ack가 없어 State의 `safety_state`가 ESTOP이면 걸린 것으로 본다. 로봇 노드는 어느 상태에서든(FAULT에서도) EStop을 받으면 ESTOP을 알린다고 본다. 그렇지 않은 상태가 있으면 링크는 EStop만 계속 보내게 된다 |
 | 포트, 주기, 타임아웃 | 위 파라미터의 임시값 |
 
 ## 단계
@@ -289,7 +293,8 @@ float32[] positions         # 지금 위치 [rad]
 - 로봇 노드의 주소를 아는 방법 (지금은 파라미터로 IP를 준다)
 - 명령을 내는 쪽이 여럿일 때의 중재 (원격조작, 정책, MoveTo)
 - 로봇 여러 대를 한 번에 세우는 비상정지
-- 끊긴 동안 걸린 비상정지: 링크는 EStop을 몇 번 보내고 끝이라, 그때 닿지 않은 로봇 노드는 다시 붙었을 때 ESTOP이 아니다. State로 ESTOP이 확인될 때까지 계속 보낼지
+- 확인되지 않는 비상정지를 그만두는 방법: 지금은 로봇 노드가 ESTOP을 알릴 때까지 끝없이 보내고, 그만두려면 링크를 다시 띄워야 한다
+- 비상정지 확인의 빈틈: 걸기 직전에 로봇 노드가 보낸 State(ESTOP)가 늦게 닿으면 걸린 것으로 잘못 본다 (풀자마자 다시 걸 때. 그래도 EStop 5번은 나간다). 막으려면 프로토콜에서 EStop의 확인 방법을 정해야 한다
 - 프로토콜의 `robot_id`를 `node_id`로 바꿀지 (필드 번호는 그대로라 패킷은 같다). 두 번째 로봇 노드를 붙일 때 정한다
 - 부위 사이의 연동: 한 로봇 노드가 FAULT·ESTOP일 때 같은 로봇의 다른 로봇 노드도 세울지. 제어 서버를 거치므로 보장은 되지 않는다. 보장이 필요하면 전원을 끊는 배선으로 한다
 - 관절 위치가 아닌 명령(주행부의 속도 등): 프로토콜에 메시지를 더할 때 ROS 인터페이스도 함께 더한다
