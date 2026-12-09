@@ -4,7 +4,7 @@
   <name>dure_node_link</name>
   <version>0.1.0</version>
   <description>노드 링크: 로봇 노드 1개와 노드 UDP 프로토콜로 주고받아 ROS 인터페이스로 내놓는다. 로봇 종류와 무관하다</description>
-  <maintainer email="dev@example.com">boboc-app</maintainer>
+  <maintainer email="ebfks0301@gmail.com">boboc-app</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
