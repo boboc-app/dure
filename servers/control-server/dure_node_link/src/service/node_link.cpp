@@ -1,11 +1,34 @@
 #include "service/node_link.h"
 
+namespace {
+
+// EStop을 보내는 횟수와 간격. 프로토콜은 "여러 번 연달아"까지만 정했다 (임시값)
+constexpr int kEstopSendCount = 5;
+constexpr auto kEstopInterval = std::chrono::milliseconds(10);
+
+}  // namespace
+
 bool NodeLink::begin(std::string& error) { return socket_.open(config_.host, config_.port, error); }
 
 void NodeLink::update(Clock::time_point now) {
+  if (estopRemaining_ > 0) {
+    if (now - *lastSentAt_ < kEstopInterval) return;
+    --estopRemaining_;
+    Envelope envelope;
+    envelope.mutable_estop();
+    send(envelope, now);
+    return;
+  }
   if (lastSentAt_ && now - *lastSentAt_ < config_.heartbeatPeriod) return;
   Envelope envelope;
   envelope.mutable_heartbeat();
+  send(envelope, now);
+}
+
+void NodeLink::estop(Clock::time_point now) {
+  estopRemaining_ = kEstopSendCount - 1;  // 진행 중이던 것이 있으면 처음부터 다시 센다
+  Envelope envelope;
+  envelope.mutable_estop();
   send(envelope, now);
 }
 

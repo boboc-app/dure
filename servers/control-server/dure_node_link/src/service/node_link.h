@@ -4,6 +4,7 @@
 // UDP 소켓(UdpSocket)은 이 링크가 갖고 관리한다. 쓰는 쪽(ROS 노드)은 NodeLink만 알고, 이 아래로는 ROS에 의존하지 않는다.
 //
 // - 다른 패킷을 보내지 않은 채 Heartbeat 주기가 지나면 Heartbeat를 보낸다
+// - 비상정지는 EStop을 바로 한 번 보내고, 잃어버릴 것에 대비해 짧은 간격으로 몇 번 더 보낸다 (Ack가 없다)
 // - 받은 데이터그램을 검사·디코딩해 State만 넘긴다. 정해 둔 시간 동안 State가 없으면 끊긴 것으로 본다
 // - 로봇 노드는 마지막으로 받은 유효한 패킷의 출발 주소로 State를 보낸다고 가정한다 (프로토콜 미정).
 //   그래서 소켓 하나로 보내고 받고, 로봇 노드 하나에 링크는 하나만 붙인다
@@ -36,8 +37,12 @@ class NodeLink {
   // 로봇 노드 주소로 UDP 소켓을 연다. 실패하면 error에 이유를 채우고 false
   bool begin(std::string& error);
 
-  // 계속 부른다. 보낼 때가 된 것(지금은 Heartbeat)을 보낸다
+  // 계속 부른다. 보낼 때가 된 것(남은 EStop, Heartbeat)을 보낸다
   void update(Clock::time_point now);
+
+  // 비상정지를 건다. EStop을 바로 한 번 보내고, 나머지는 update()가 간격을 두고 보낸다.
+  // 걸렸는지는 State의 safety_state로 본다. 해제는 Command(ESTOP_RELEASE)로만 한다
+  void estop(Clock::time_point now);
 
   // 대기 중인 데이터그램을 읽어 State가 담긴 유효한 패킷 하나를 out에 채운다.
   // 무효한 데이터그램은 버리고 다음 것을 본다. 대기 중인 것이 없으면 false
@@ -55,7 +60,8 @@ class NodeLink {
 
   NodeLinkConfig config_;
   UdpSocket socket_;
-  uint32_t seq_ = 0;  // 보낸 패킷의 seq. 1부터 올린다
+  uint32_t seq_ = 0;       // 보낸 패킷의 seq. 1부터 올린다
+  int estopRemaining_ = 0;  // 더 보낼 EStop 수
   std::optional<Clock::time_point> lastSentAt_;
   std::optional<Clock::time_point> lastStateAt_;
   std::string packet_;                 // 보낼 데이터그램

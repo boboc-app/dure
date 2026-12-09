@@ -4,7 +4,8 @@
 지금은 제어 서버의 노드 링크를 확인하는 데 필요한 만큼만 한다.
 - 받은 데이터그램을 펌웨어와 같은 순서로 검사하고 결과별로 센다
 - 유효한 패킷을 받으면 그 출발 주소를 기억해, 그리로 State를 주기적으로 보낸다
-명령(MoveTo, StreamSetpoint, Command, EStop)은 받아서 세기만 한다. 관절은 움직이지 않고 안전 상태는 IDLE이다.
+- EStop을 받으면 안전 상태를 ESTOP으로 고정한다. 해제(Command)는 아직 처리하지 않으므로 다시 시작해야 풀린다
+나머지 명령(MoveTo, StreamSetpoint, Command)은 받아서 세기만 한다. 관절은 움직이지 않고 안전 상태는 IDLE에서 시작한다.
 """
 
 from __future__ import annotations
@@ -126,7 +127,11 @@ def main() -> int:
                 if envelope is None:
                     dropped[result] += 1
                 else:
-                    received[envelope.WhichOneof("body")] += 1
+                    body = envelope.WhichOneof("body")
+                    received[body] += 1
+                    if body == "estop" and state.safety_state != pb.SAFETY_STATE_ESTOP:
+                        state.safety_state = pb.SAFETY_STATE_ESTOP
+                        print("[virtual] EStop을 받았다 → ESTOP 고정 (다시 시작해야 풀린다)")
                     if address != peer:
                         print(f"[virtual] 제어 서버 {address[0]}:{address[1]} → State를 그리로 보낸다")
                         peer = address

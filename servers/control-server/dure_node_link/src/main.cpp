@@ -1,9 +1,12 @@
 // 노드 링크 ROS 노드. 로봇 노드 1개와의 링크(NodeLink)를 ROS 인터페이스로 내놓는다.
-// 로봇 노드가 늘면 이 ROS 노드를 더 띄운다. 어느 로봇의 어느 부위인지는 네임스페이스로 준다 (예: /robot_1/arm).
+// 로봇 노드가 늘면 이 ROS 노드를 더 띄운다. 어느 로봇인지는 네임스페이스로, 어느 부위인지는
+// ROS 노드 이름으로 준다 (예: 네임스페이스 /robot_1, 이름 arm).
 //
-//   state      (dure_msgs/NodeState)  로봇 노드가 보낸 State. 받을 때마다 발행한다
-//   connected  (std_msgs/Bool)        링크 상태. 바뀔 때 발행하고, 늦게 구독해도 마지막 값을 받는다
+//   ~/state      (dure_msgs/NodeState)  로봇 노드가 보낸 State. 받을 때마다 발행한다
+//   ~/connected  (std_msgs/Bool)        링크 상태. 바뀔 때 발행하고, 늦게 구독해도 마지막 값을 받는다
+//   estop        (std_msgs/Empty)       받으면 EStop을 보낸다. 로봇 단위라 한 로봇의 링크들이 함께 구독한다
 //
+// "~/"로 시작하는 이름은 이 ROS 노드의 것이고(/robot_1/arm/state), 나머지는 로봇의 것이다(/robot_1/estop).
 // 소켓과 패킷 형식, 전송 규칙은 NodeLink가 맡는다 (main은 NodeLink만 안다).
 // 파라미터와 앞으로 더할 인터페이스는 servers/control-server/README.md에 있다.
 
@@ -17,6 +20,7 @@
 #include "rclcpp/rclcpp.hpp"
 #include "service/node_link.h"
 #include "std_msgs/msg/bool.hpp"
+#include "std_msgs/msg/empty.hpp"
 
 namespace {
 
@@ -69,10 +73,12 @@ class NodeLinkNode : public rclcpp::Node {
     std::string error;
     if (!link_.begin(error)) throw std::runtime_error(error);
 
-    statePublisher_ = create_publisher<NodeState>("state", rclcpp::QoS(10));
+    statePublisher_ = create_publisher<NodeState>("~/state", rclcpp::QoS(10));
     // 늦게 구독한 쪽도 지금 상태를 알 수 있게 마지막 값을 남겨 둔다
-    connectedPublisher_ = create_publisher<std_msgs::msg::Bool>("connected", rclcpp::QoS(1).transient_local());
+    connectedPublisher_ = create_publisher<std_msgs::msg::Bool>("~/connected", rclcpp::QoS(1).transient_local());
     publishConnected(false);
+    estopSubscription_ = create_subscription<std_msgs::msg::Empty>(
+        "estop", rclcpp::QoS(10), [this](const std_msgs::msg::Empty&) { onEstop(); });
 
     const NodeLinkConfig& config = link_.config();
     RCLCPP_INFO(get_logger(), "robot_id=%u, 로봇 노드 %s:%u", config.robotId, config.host.c_str(), config.port);
@@ -99,6 +105,14 @@ class NodeLinkNode : public rclcpp::Node {
                   static_cast<long long>(link_.config().linkTimeout.count()));
     }
     publishConnected(connected);
+  }
+
+  // 타이머를 기다리지 않고 바로 보낸다. 남은 횟수는 tick()이 보낸다
+  void onEstop() {
+    const auto now = NodeLink::Clock::now();
+    link_.estop(now);
+    RCLCPP_WARN(get_logger(), "비상정지: EStop을 보낸다%s",
+                link_.connected(now) ? "" : " (로봇 노드와 끊겨 있어 닿지 않을 수 있다)");
   }
 
   void publishState(const Envelope& envelope) {
@@ -143,6 +157,7 @@ class NodeLinkNode : public rclcpp::Node {
   uint32_t reportedDrops_ = 0;
   rclcpp::Publisher<NodeState>::SharedPtr statePublisher_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr connectedPublisher_;
+  rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr estopSubscription_;
   rclcpp::TimerBase::SharedPtr tickTimer_;
   rclcpp::TimerBase::SharedPtr dropReportTimer_;
 };
